@@ -372,6 +372,8 @@ npm --prefix ui run dev                          # renderer in a plain browser (
 npm --prefix ui run typecheck
 npm --prefix ui run lint
 npm --prefix ui run test                         # Vitest
+node scripts/check-tracked-files.mjs             # G6 guard: no stray audio, video or dumps
+node --test "scripts/**/*.test.mjs"              # tests for the G6 guard
 cargo run -p viz-cli -- synth <preset> --out out/x.wav
 cargo run -p viz-cli -- analyze <file> --out out/features.json
 cargo run -p viz-cli -- eval local-corpus/ --report out/eval.md
