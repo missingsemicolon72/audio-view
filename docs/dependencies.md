@@ -1,7 +1,7 @@
 # Dependencies
 
 Every dependency, with its licence and why it is here (CLAUDE.md §9). Licences must be verified with `cargo deny` (Rust) or a license-checker (npm) the first time a dependency is used; add the date of that check.
-Allowed: MIT, Apache-2.0, BSD-2/3-Clause, ISC, Zlib, CC0-1.0, BSL-1.0, Unicode licences. MPL-2.0 only as an unmodified dependency. Not allowed: GPL, AGPL, LGPL, CC BY-NC, unclear terms.
+Allowed: MIT, Apache-2.0, BSD-2/3-Clause, ISC, Zlib, CC0-1.0, BSL-1.0, BlueOak-1.0.0, 0BSD, Unicode licences. MPL-2.0 only as an unmodified dependency. Not allowed: GPL, AGPL, LGPL, CC BY-NC, unclear terms.
 
 The policy lives in `deny.toml` and is enforced by `cargo deny check` (licences, advisories, bans, sources). It is restricted to the `x86_64-pc-windows-msvc` target, so Linux/macOS-only crates are not vetted.
 
@@ -14,8 +14,28 @@ Nothing beyond the workspace crates yet (`viz-features`, `viz-capture`). Add a r
 
 ## npm
 
+All in `ui/` and all dev-only, so none ships inside the app. Licences are checked from the lockfile by `node scripts/check-npm-licenses.mjs` (also `npm --prefix ui run licenses`), which applies the §9 allowlist to every package, not just the ones listed here.
+
 | Package | Version | Licence | Purpose | Why chosen | Licence verified (date, tool) |
 |---|---|---|---|---|---|
+| vite | 8.3.8 | MIT | Dev server and bundler | Locked decision (§3) | 2026-11-24, check-npm-licenses |
+| typescript | 6.0.3 | Apache-2.0 | Type checking (`strict`) | §14 | 2026-11-24, check-npm-licenses |
+| vitest | 5.1.1 | MIT | Unit tests | §10, shares Vite's config | 2026-11-24, check-npm-licenses |
+| eslint | 10.15.0 | MIT | Linting | §14 | 2026-11-24, check-npm-licenses |
+| @eslint/js | 10.0.1 | MIT | ESLint recommended rules | Part of the ESLint setup | 2026-11-24, check-npm-licenses |
+| typescript-eslint | 8.74.0 | MIT | Type-aware lint rules, bans `any` | §14 | 2026-11-24, check-npm-licenses |
+| eslint-config-prettier | 10.1.8 | MIT | Turns off rules that fight Prettier | Part of the ESLint setup | 2026-11-24, check-npm-licenses |
+| globals | 17.14.0 | MIT | Browser/Node global names for ESLint | Part of the ESLint setup | 2026-11-24, check-npm-licenses |
+| prettier | 3.10.1 | MIT | Formatting (`ui/` and `scripts/`) | §14 | 2026-11-24, check-npm-licenses |
+| @types/node | 26.6.6 | MIT | Node typings for config and `scripts/` | Needed to type-check `scripts/` | 2026-11-24, check-npm-licenses |
+
+Whole lockfile on 2026-11-24 (165 packages, all dev-only): 121 MIT, 15 Apache-2.0, 12 MPL-2.0 (`lightningcss` and its platform binaries, pulled in by Vite, used unmodified), 6 BSD-2-Clause, 6 ISC, 2 BSD-3-Clause, plus three packages under licences that were not on the §9 list. The owner approved adding **BlueOak-1.0.0** and **0BSD** to the allowlist on 2026-11-24 (CLAUDE.md §9 and `scripts/npm-license-policy.mjs`; `deny.toml` is unchanged because no Rust crate has needed them yet):
+
+| Package | Licence | Pulled in by |
+|---|---|---|
+| minimatch 11.0.9 | BlueOak-1.0.0 | `eslint`, `@eslint/config-array`, `@typescript-eslint/typescript-estree` (checked with `npm ls`) |
+| @isaacs/nonrecursive-glob-match 1.1.0 | BlueOak-1.0.0 | `minimatch` |
+| tslib 2.9.1 | 0BSD | optional only: `@emnapi/*` and `@tybys/wasm-util` (WebAssembly fallbacks); not installed on this Windows machine, but present in the lockfile |
 
 ## Pre-check of planned Rust dependencies (2026-11-24)
 

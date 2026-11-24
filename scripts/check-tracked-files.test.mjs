@@ -18,8 +18,7 @@ describe("findViolations", () => {
   const sizeOf = (sizes) => (/** @type {string} */ path) => sizes[path] ?? null;
 
   /** @param {string[]} files @param {Record<string, number>} [sizes] */
-  const reasons = (files, sizes = {}) =>
-    findViolations(files, sizeOf(sizes)).map((v) => v.path);
+  const reasons = (files, sizes = {}) => findViolations(files, sizeOf(sizes)).map((v) => v.path);
 
   test("accepts ordinary files", () => {
     assert.deepEqual(reasons(["README.md", "crates/viz-dsp/src/lib.rs", "docs/ideas.md"]), []);
@@ -51,12 +50,10 @@ describe("findViolations", () => {
   });
 
   test("rejects wav outside tests/fixtures/", () => {
-    assert.deepEqual(reasons(["kick.wav", "docs/kick.wav", "fixtures/kick.wav", "tests/kick.wav"]), [
-      "kick.wav",
-      "docs/kick.wav",
-      "fixtures/kick.wav",
-      "tests/kick.wav",
-    ]);
+    assert.deepEqual(
+      reasons(["kick.wav", "docs/kick.wav", "fixtures/kick.wav", "tests/kick.wav"]),
+      ["kick.wav", "docs/kick.wav", "fixtures/kick.wav", "tests/kick.wav"],
+    );
   });
 
   test("accepts a small wav fixture at any depth", () => {
@@ -67,9 +64,13 @@ describe("findViolations", () => {
   test("enforces the size limit exactly", () => {
     const ok = "tests/fixtures/ok.wav";
     const big = "tests/fixtures/big.wav";
-    assert.deepEqual(reasons([ok, big], { [ok]: MAX_FIXTURE_BYTES, [big]: MAX_FIXTURE_BYTES + 1 }), [
-      big,
-    ]);
+    assert.deepEqual(
+      reasons([ok, big], {
+        [ok]: MAX_FIXTURE_BYTES,
+        [big]: MAX_FIXTURE_BYTES + 1,
+      }),
+      [big],
+    );
   });
 
   test("matches extensions case-insensitively", () => {

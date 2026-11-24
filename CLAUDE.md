@@ -334,7 +334,7 @@ Implement a `SafetyLimiter` post-process: cap full-screen/large-area luminance c
 
 ## 9. Licensing policy (the project is MIT OR Apache-2.0)
 
-**Allowed:** MIT, Apache-2.0, BSD-2/3-Clause, ISC, Zlib, CC0-1.0, BSL-1.0, Unicode licenses. **MPL-2.0** is allowed only as an **unmodified** dependency (file-level copyleft), for example `symphonia`.
+**Allowed:** MIT, Apache-2.0, BSD-2/3-Clause, ISC, Zlib, CC0-1.0, BSL-1.0, BlueOak-1.0.0, 0BSD, Unicode licenses. **MPL-2.0** is allowed only as an **unmodified** dependency (file-level copyleft), for example `symphonia`.
 
 **Not allowed (ask first if you think an exception is justified):** GPL, AGPL, LGPL (including statically linked), CC BY-NC / non-commercial licenses, and any code or model with unclear terms.
 
@@ -372,6 +372,9 @@ npm --prefix ui run dev                          # renderer in a plain browser (
 npm --prefix ui run typecheck
 npm --prefix ui run lint
 npm --prefix ui run test                         # Vitest
+npm --prefix ui run build                        # production bundle into ui/dist (gitignored)
+npm --prefix ui run format                       # Prettier over ui/ and scripts/ (format:check only verifies)
+npm --prefix ui run licenses                     # npm licence check against the section 9 allowlist
 node scripts/check-tracked-files.mjs             # G6 guard: no stray audio, video or dumps
 node --test "scripts/**/*.test.mjs"              # tests for the G6 guard
 cargo run -p viz-cli -- synth <preset> --out out/x.wav
