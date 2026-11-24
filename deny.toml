@@ -1,0 +1,54 @@
+# cargo-deny policy for AudioView (CLAUDE.md §9). Run: cargo deny check
+# Loosening anything here is a Tier 1 safeguard change: ask the owner first (§2.1 item 6).
+# Docs: https://embarkstudios.github.io/cargo-deny/
+
+[graph]
+# We only ship on Windows (§3), so crates used solely on Linux or macOS (for example the
+# GTK stack Tauri uses elsewhere) are not part of what we distribute or have to vet.
+targets = ["x86_64-pc-windows-msvc"]
+
+[advisories]
+# RustSec advisory database, fetched from GitHub into $CARGO_HOME/advisory-dbs by this
+# dev tool (not app code, so G5 does not apply). Ignore an advisory only with a written reason.
+ignore = []
+
+[licenses]
+# The §9 allowlist, and nothing else: GPL, AGPL, LGPL, CC BY-NC and unclear terms stay out.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "CC0-1.0",
+    "BSL-1.0",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    # §9: MPL-2.0 only as an unmodified dependency. We never patch registry crates.
+    "MPL-2.0",
+]
+# How closely a LICENSE file must match the canonical text when a crate has no SPDX field.
+confidence-threshold = 0.93
+exceptions = []
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# Workspace crates depend on each other by path, which carries no version. Registry
+# dependencies must still pin one (G8): the wildcard check keeps applying to those.
+allow-wildcard-paths = true
+highlight = "all"
+deny = [
+    { crate = "aubio-rs", reason = "aubio is GPL (§9)" },
+    { crate = "aubio-lib", reason = "aubio is GPL (§9)" },
+    { crate = "aubio-sys", reason = "aubio is GPL (§9)" },
+    { crate = "ffmpeg-next", reason = "FFmpeg is never linked; export may only spawn the external CLI (§3, §9)" },
+    { crate = "ffmpeg-sys-next", reason = "FFmpeg is never linked; export may only spawn the external CLI (§3, §9)" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
