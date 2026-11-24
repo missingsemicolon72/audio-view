@@ -1,0 +1,11 @@
+[package]
+name = "viz-features"
+description = "FeatureFrame and config types shared by the analyzer, the app and the UI. No OS dependencies."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

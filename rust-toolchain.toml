@@ -1,0 +1,6 @@
+# Pins the exact compiler so local builds and CI agree, and so a new Rust release
+# cannot turn `clippy -D warnings` red on its own. Bump deliberately, in its own commit.
+[toolchain]
+channel = "1.100.0"
+profile = "minimal"
+components = ["rustfmt", "clippy"]
