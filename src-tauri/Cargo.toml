@@ -1,0 +1,19 @@
+[package]
+name = "audioview"
+description = "AudioView desktop app: the Tauri shell around the overlay renderer."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde_json = "1.0.154"
+tauri = { version = "2.12.7", features = [] }
+tauri-plugin-global-shortcut = "2.4.1"
+
+[build-dependencies]
+tauri-build = { version = "2.7.6", features = [] }

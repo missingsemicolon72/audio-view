@@ -22,8 +22,7 @@
       "PowerShell(rustup update *)", "PowerShell(rustup default *)", "PowerShell(rustup toolchain *)", "PowerShell(rustup target *)", "PowerShell(rustup component *)", "PowerShell(rustup self *)", "PowerShell(rustup override *)",
       "PowerShell(*-Verb RunAs*)", "PowerShell(setx *)", "PowerShell(reg *)", "PowerShell(netsh *)", "PowerShell(New-NetFirewallRule *)",
       "PowerShell(Set-ExecutionPolicy *)", "PowerShell(Set-ItemProperty *)", "PowerShell(New-ItemProperty *)",
-      "Edit(./CLAUDE.md)", "Edit(./.claude/**)", "Edit(./deny.toml)", "Edit(./clippy.toml)", "Edit(./.github/workflows/**)",
-      "Edit(./src-tauri/capabilities/**)", "Edit(./src-tauri/tauri.conf.json)"
+      "Edit(./CLAUDE.md)", "Edit(./.claude/**)"
     ],
     "allow": [
       "Bash(cargo fmt *)", "Bash(cargo clippy *)", "Bash(cargo test *)", "Bash(cargo build *)", "Bash(cargo check *)", "Bash(cargo run *)",

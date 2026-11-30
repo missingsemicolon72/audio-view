@@ -1,0 +1,328 @@
+//! The S1 overlay spike: one transparent, borderless, topmost window that hosts the WebGL2
+//! test pattern, with a global hotkey to toggle click-through and another to quit (CLAUDE.md
+//! section 12, M0; guardrails G16 and G17).
+//!
+//! The window never takes keyboard focus, click-through defaults to on, and the process quits
+//! on its own after `--auto-exit-seconds`, so the owner cannot be trapped behind it.
+
+use std::error::Error;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
+
+use serde_json::{Value, json};
+use tauri::{
+    AppHandle, Emitter, Manager, Monitor, PhysicalPosition, PhysicalSize, RunEvent, WebviewUrl,
+    WebviewWindowBuilder,
+};
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+
+use crate::args::Args;
+
+/// Label of the overlay window; also named in `capabilities/overlay.json`.
+const WINDOW_LABEL: &str = "overlay";
+/// Title of the overlay window. The external measurement script finds the window by it.
+const WINDOW_TITLE: &str = "AudioView overlay";
+/// Event sent to the page whenever click-through changes.
+const STATE_EVENT: &str = "overlay-state";
+
+/// State shared between the setup code, the hotkey handler, timers and commands.
+struct Shared {
+    started: Instant,
+    click_through: AtomicBool,
+    /// Latest frame-timing summary reported by the page.
+    page_stats: Mutex<Option<Value>>,
+    /// Monitors, window geometry and hotkey results, filled in during setup.
+    environment: Mutex<Value>,
+    /// Every click-through change with its time since start.
+    events: Mutex<Vec<Value>>,
+}
+
+impl Shared {
+    fn new(click_through: bool) -> Self {
+        Self {
+            started: Instant::now(),
+            click_through: AtomicBool::new(click_through),
+            page_stats: Mutex::new(None),
+            environment: Mutex::new(Value::Null),
+            events: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn uptime_ms(&self) -> u64 {
+        u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+}
+
+/// A poisoned lock only means another thread panicked; the data is still fine to read.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Called by the page every few seconds with its frame-timing summary.
+#[tauri::command]
+fn report_stats(stats: Value, shared: tauri::State<'_, Arc<Shared>>) {
+    *lock(&shared.page_stats) = Some(stats);
+}
+
+/// Called by the page at startup so the HUD shows the real state and the exit countdown.
+#[tauri::command]
+fn get_overlay_state(shared: tauri::State<'_, Arc<Shared>>, args: tauri::State<'_, Args>) -> Value {
+    let elapsed = shared.started.elapsed();
+    let remaining = args.auto_exit.saturating_sub(elapsed);
+    json!({
+        "clickThrough": shared.click_through.load(Ordering::SeqCst),
+        "remainingMs": u64::try_from(remaining.as_millis()).unwrap_or(u64::MAX),
+        "render": args.render.as_str(),
+        "renderScale": f64::from(args.render_scale_percent) / 100.0,
+    })
+}
+
+/// Flips or sets click-through on the overlay window and tells the page.
+fn set_click_through(app: &AppHandle, shared: &Shared, on: bool, source: &str) {
+    let Some(window) = app.get_webview_window(WINDOW_LABEL) else {
+        return;
+    };
+    if let Err(error) = window.set_ignore_cursor_events(on) {
+        eprintln!("click-through: could not set it to {on}: {error}");
+        return;
+    }
+    shared.click_through.store(on, Ordering::SeqCst);
+    lock(&shared.events).push(json!({
+        "t_ms": shared.uptime_ms(),
+        "click_through": on,
+        "source": source,
+    }));
+    println!("click-through {} ({source})", if on { "ON" } else { "OFF" });
+    if let Err(error) = app.emit_to(WINDOW_LABEL, STATE_EVENT, json!({ "clickThrough": on })) {
+        eprintln!("click-through: could not notify the page: {error}");
+    }
+}
+
+fn toggle_click_through(app: &AppHandle, shared: &Shared, source: &str) {
+    let now = shared.click_through.load(Ordering::SeqCst);
+    set_click_through(app, shared, !now, source);
+}
+
+fn monitor_json(index: usize, monitor: &Monitor) -> Value {
+    json!({
+        "index": index,
+        "name": monitor.name(),
+        "position": [monitor.position().x, monitor.position().y],
+        "size": [monitor.size().width, monitor.size().height],
+        "scale_factor": monitor.scale_factor(),
+    })
+}
+
+/// Picks the monitor named by `--monitor`, or the primary one.
+fn pick_monitor(app: &AppHandle, wanted: Option<usize>) -> Result<(usize, Monitor), String> {
+    let monitors = app.available_monitors().map_err(|e| e.to_string())?;
+    if let Some(index) = wanted {
+        return monitors
+            .get(index)
+            .cloned()
+            .map(|monitor| (index, monitor))
+            .ok_or_else(|| {
+                format!(
+                    "--monitor {index}: only {} monitor(s) found",
+                    monitors.len()
+                )
+            });
+    }
+    let primary = app.primary_monitor().map_err(|e| e.to_string())?;
+    let index = primary
+        .as_ref()
+        .and_then(|p| monitors.iter().position(|m| m.position() == p.position()))
+        .unwrap_or(0);
+    monitors
+        .get(index)
+        .cloned()
+        .map(|monitor| (index, monitor))
+        .ok_or_else(|| "no monitors found".to_owned())
+}
+
+/// Window rectangle in physical pixels: the whole monitor, or `--size` at `--offset`.
+fn geometry(monitor: &Monitor, args: &Args) -> (PhysicalPosition<i32>, PhysicalSize<u32>) {
+    let origin = monitor.position();
+    let Some((width, height)) = args.size else {
+        return (*origin, *monitor.size());
+    };
+    let scale = monitor.scale_factor();
+    let to_physical = |logical: f64| (logical * scale).round();
+    (
+        PhysicalPosition::new(
+            origin.x + to_physical(f64::from(args.offset.0)) as i32,
+            origin.y + to_physical(f64::from(args.offset.1)) as i32,
+        ),
+        PhysicalSize::new(
+            to_physical(f64::from(width)) as u32,
+            to_physical(f64::from(height)) as u32,
+        ),
+    )
+}
+
+/// Writes the JSON run report requested with `--stats-file`.
+fn write_report(args: &Args, shared: &Shared) {
+    let Some(path) = &args.stats_file else {
+        return;
+    };
+    let report = json!({
+        "uptime_ms": shared.uptime_ms(),
+        "args": {
+            "auto_exit_seconds": args.auto_exit.as_secs(),
+            "monitor": args.monitor,
+            "size": args.size,
+            "offset": [args.offset.0, args.offset.1],
+            "click_through_at_start": args.click_through,
+            "toggle_every_seconds": args.toggle_every.map(|d| d.as_secs()),
+            "render": args.render.as_str(),
+            "render_scale_percent": args.render_scale_percent,
+        },
+        "environment": lock(&shared.environment).clone(),
+        "click_through_events": lock(&shared.events).clone(),
+        "click_through_at_exit": shared.click_through.load(Ordering::SeqCst),
+        "page_stats": lock(&shared.page_stats).clone(),
+    });
+    let result = serde_json::to_string_pretty(&report)
+        .map_err(|e| e.to_string())
+        .and_then(|text| {
+            if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            std::fs::write(path, text).map_err(|e| e.to_string())
+        });
+    match result {
+        Ok(()) => println!("run report written to {}", path.display()),
+        Err(error) => eprintln!("run report: could not write {}: {error}", path.display()),
+    }
+}
+
+/// Starts the app and blocks until it exits.
+pub fn run(args: Args) -> Result<(), Box<dyn Error>> {
+    let shared = Arc::new(Shared::new(args.click_through));
+
+    let modifiers = Modifiers::CONTROL | Modifiers::ALT | Modifiers::SHIFT;
+    let toggle_key = Shortcut::new(Some(modifiers), Code::KeyO);
+    let quit_key = Shortcut::new(Some(modifiers), Code::KeyQ);
+
+    let hotkey_shared = Arc::clone(&shared);
+    let setup_shared = Arc::clone(&shared);
+    let setup_args = args.clone();
+
+    let app = tauri::Builder::default()
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(move |app, shortcut, event| {
+                    if event.state() != ShortcutState::Pressed {
+                        return;
+                    }
+                    if shortcut == &toggle_key {
+                        toggle_click_through(app, &hotkey_shared, "hotkey");
+                    } else if shortcut == &quit_key {
+                        println!("quit hotkey pressed");
+                        app.exit(0);
+                    }
+                })
+                .build(),
+        )
+        .manage(Arc::clone(&shared))
+        .manage(args.clone())
+        .invoke_handler(tauri::generate_handler![report_stats, get_overlay_state])
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            let shared = setup_shared;
+            let args = setup_args;
+
+            let (index, monitor) = pick_monitor(&handle, args.monitor)?;
+            let monitors: Vec<Value> = handle
+                .available_monitors()?
+                .iter()
+                .enumerate()
+                .map(|(i, m)| monitor_json(i, m))
+                .collect();
+            let (position, size) = geometry(&monitor, &args);
+
+            // Hidden at first so it can be placed before anything is drawn on screen.
+            let window =
+                WebviewWindowBuilder::new(app, WINDOW_LABEL, WebviewUrl::App("index.html".into()))
+                    .title(WINDOW_TITLE)
+                    .transparent(true)
+                    .decorations(false)
+                    .shadow(false)
+                    .always_on_top(true)
+                    .skip_taskbar(true)
+                    .resizable(false)
+                    .focused(false)
+                    // G16: never take keyboard focus, even when shown or when clicked with
+                    // click-through off. On Windows this sets WS_EX_NOACTIVATE; `focused(false)`
+                    // alone did not stop `show()` from activating the window (spike S1, stage 2).
+                    .focusable(false)
+                    .visible(false)
+                    .build()?;
+            window.set_position(position)?;
+            window.set_size(size)?;
+            window.set_ignore_cursor_events(args.click_through)?;
+            window.show()?;
+
+            let hotkeys = [("toggle_click_through", toggle_key), ("quit", quit_key)].map(
+                |(name, shortcut)| match handle.global_shortcut().register(shortcut) {
+                    Ok(()) => json!({ "name": name, "registered": true }),
+                    Err(error) => {
+                        eprintln!("hotkey {name}: could not register: {error}");
+                        json!({ "name": name, "registered": false, "error": error.to_string() })
+                    }
+                },
+            );
+
+            *lock(&shared.environment) = json!({
+                "monitors": monitors,
+                "chosen_monitor": index,
+                "requested_rect_physical": {
+                    "position": [position.x, position.y],
+                    "size": [size.width, size.height],
+                },
+                "window_after_show": {
+                    "outer_position": window.outer_position().ok().map(|p| [p.x, p.y]),
+                    "outer_size": window.outer_size().ok().map(|s| [s.width, s.height]),
+                    "scale_factor": window.scale_factor().ok(),
+                },
+                "hotkeys": hotkeys,
+            });
+            println!(
+                "overlay up on monitor {index}; auto-exit in {} s; click-through {}",
+                args.auto_exit.as_secs(),
+                if args.click_through { "ON" } else { "OFF" },
+            );
+
+            // G17: the app always ends by itself.
+            let exit_handle = handle.clone();
+            let auto_exit = args.auto_exit;
+            std::thread::spawn(move || {
+                std::thread::sleep(auto_exit);
+                println!("auto-exit timer elapsed");
+                exit_handle.exit(0);
+            });
+
+            // Self-test: flip click-through on a timer so it can be observed from outside.
+            if let Some(every) = args.toggle_every {
+                let timer_handle = handle.clone();
+                let timer_shared = Arc::clone(&shared);
+                std::thread::spawn(move || {
+                    loop {
+                        std::thread::sleep(every);
+                        toggle_click_through(&timer_handle, &timer_shared, "timer");
+                    }
+                });
+            }
+            Ok(())
+        })
+        .build(tauri::generate_context!())?;
+
+    let exit_shared = Arc::clone(&shared);
+    app.run(move |_app, event| {
+        if let RunEvent::Exit = event {
+            write_report(&args, &exit_shared);
+        }
+    });
+    Ok(())
+}

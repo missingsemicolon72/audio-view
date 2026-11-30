@@ -7,17 +7,24 @@ The policy lives in `deny.toml` and is enforced by `cargo deny check` (licences,
 
 ## Rust
 
-Nothing beyond the workspace crates yet (`viz-features`, `viz-capture`). Add a row here in the same change that adds a crate.
+Direct dependencies of `src-tauri` (the app shell). Add a row here in the same change that adds a crate. `cargo deny check` covers the whole tree, 299+ crates on the Windows target.
 
 | Crate | Version | Licence | Purpose | Why chosen | Licence verified (date, tool) |
 |---|---|---|---|---|---|
+| tauri | 2.12.7 | Apache-2.0 OR MIT | App shell: windows, IPC, webview | Locked decision (§3) | 2026-11-25, cargo-deny 0.22.0 |
+| tauri-build | 2.7.6 | Apache-2.0 OR MIT | Build script (manifest, icon, ACL schemas) | Required by tauri | 2026-11-25, cargo-deny 0.22.0 |
+| tauri-plugin-global-shortcut | 2.4.1 | Apache-2.0 OR MIT | Escape hotkeys for the overlay (G16) | Official Tauri plugin | 2026-11-25, cargo-deny 0.22.0 |
+| serde_json | 1.0.154 | MIT OR Apache-2.0 | JSON for the spike run report and IPC values | Standard | 2026-11-25, cargo-deny 0.22.0 |
+
+No HTTP or TLS crate (`reqwest`, `hyper`, `rustls`, `openssl`, `ring`) is in the Windows build graph of `audioview`, checked on 2026-11-25 with `cargo tree -p audioview --target x86_64-pc-windows-msvc -i <crate>`. `tokio` is, through Tauri. The lockfile does list `reqwest` and `hyper` for other platforms or features, which do not apply to our Windows-only build.
 
 ## npm
 
-All in `ui/` and all dev-only, so none ships inside the app. Licences are checked from the lockfile by `node scripts/check-npm-licenses.mjs` (also `npm --prefix ui run licenses`), which applies the §9 allowlist to every package, not just the ones listed here.
+All in `ui/`. Everything below is dev-only (does not ship) except `@tauri-apps/api`, which is bundled into the renderer. Licences are checked from the lockfile by `node scripts/check-npm-licenses.mjs` (also `npm --prefix ui run licenses`), which applies the §9 allowlist to every package, not just the ones listed here.
 
 | Package | Version | Licence | Purpose | Why chosen | Licence verified (date, tool) |
 |---|---|---|---|---|---|
+| @tauri-apps/api | 2.12.5 | Apache-2.0 OR MIT | `invoke` and event listening from the page | Official Tauri JS API; minor version matches the `tauri` crate | 2026-11-25, check-npm-licenses |
 | vite | 8.3.8 | MIT | Dev server and bundler | Locked decision (§3) | 2026-11-24, check-npm-licenses |
 | typescript | 6.0.3 | Apache-2.0 | Type checking (`strict`) | §14 | 2026-11-24, check-npm-licenses |
 | vitest | 5.1.1 | MIT | Unit tests | §10, shares Vite's config | 2026-11-24, check-npm-licenses |
