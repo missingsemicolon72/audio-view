@@ -31,6 +31,14 @@ GPU diagnostics (spike S1):
   --render-scale-percent <n>   Canvas buffer size as a percentage of device pixels,
                                10 to 100 (default 100); the browser scales it up
 
+IPC test (spike S3): stream synthetic frames from Rust to the page and time their arrival:
+  --ipc-test <json|raw>        Wire format of the frames (default: no test)
+  --ipc-hz <n>                 Frames per second, 1 to 240 (default 60)
+  --ipc-seconds <n>            Test length, 1 to 600 (default 60); --auto-exit-seconds must
+                               be at least this plus 8
+  --ipc-floats <n>             f32 values per frame, 1 to 10000 (default 370, about one
+                               FeatureFrame)
+
 While running: Ctrl+Alt+Shift+O toggles click-through, Ctrl+Alt+Shift+Q quits.";
 
 /// What the page draws.
@@ -54,6 +62,48 @@ impl Render {
 /// Smallest and largest allowed `--render-scale-percent`.
 pub const RENDER_SCALE_PERCENT_RANGE: std::ops::RangeInclusive<u32> = 10..=100;
 
+/// Wire format of the S3 IPC test frames.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IpcMode {
+    /// A JSON object `{seq, tSendMs, data}`.
+    Json,
+    /// Little-endian bytes: u32 seq, u32 zero, f64 send time in ms, then the f32 values.
+    Raw,
+}
+
+impl IpcMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Json => "json",
+            Self::Raw => "raw",
+        }
+    }
+}
+
+/// Settings of the S3 IPC test.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IpcTest {
+    pub mode: IpcMode,
+    /// Frames per second.
+    pub hz: u32,
+    /// Test length in seconds.
+    pub seconds: u32,
+    /// f32 values per frame.
+    pub floats: u32,
+}
+
+pub const IPC_DEFAULT_HZ: u32 = 60;
+pub const IPC_HZ_RANGE: std::ops::RangeInclusive<u32> = 1..=240;
+pub const IPC_DEFAULT_SECONDS: u32 = 60;
+pub const IPC_SECONDS_RANGE: std::ops::RangeInclusive<u32> = 1..=600;
+/// Roughly the number of numeric fields in the §4.3 FeatureFrame (6 bands, 6 band onsets,
+/// 64 spectrum bins, 256 waveform samples, 12 chroma bins and about 26 scalars).
+pub const IPC_DEFAULT_FLOATS: u32 = 370;
+pub const IPC_FLOATS_RANGE: std::ops::RangeInclusive<u32> = 1..=10_000;
+/// Time the page needs after the IPC test to send its final report (it reports every 5 s),
+/// in seconds. `--auto-exit-seconds` must leave at least this much.
+pub const IPC_REPORT_MARGIN_SECONDS: u64 = 8;
+
 /// Parsed command line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Args {
@@ -75,6 +125,8 @@ pub struct Args {
     pub render: Render,
     /// Canvas buffer size as a percentage of device pixels.
     pub render_scale_percent: u32,
+    /// The S3 IPC test to run, if any.
+    pub ipc_test: Option<IpcTest>,
 }
 
 impl Default for Args {
@@ -89,6 +141,7 @@ impl Default for Args {
             stats_file: None,
             render: Render::Pattern,
             render_scale_percent: 100,
+            ipc_test: None,
         }
     }
 }
@@ -150,9 +203,33 @@ fn pair<T: FromStr>(
     Ok((a.parse().map_err(|_| bad())?, b.parse().map_err(|_| bad())?))
 }
 
+fn in_range(
+    flag: &str,
+    next: Option<String>,
+    range: std::ops::RangeInclusive<u32>,
+) -> Result<u32, ArgsError> {
+    let n: u32 = number(flag, next)?;
+    if !range.contains(&n) {
+        return Err(invalid(format!(
+            "{flag} must be between {} and {}",
+            range.start(),
+            range.end()
+        )));
+    }
+    Ok(n)
+}
+
 /// Parses the arguments after the program name.
 pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Args, ArgsError> {
     let mut out = Args::default();
+    let mut ipc_mode: Option<IpcMode> = None;
+    let mut ipc = IpcTest {
+        mode: IpcMode::Json,
+        hz: IPC_DEFAULT_HZ,
+        seconds: IPC_DEFAULT_SECONDS,
+        floats: IPC_DEFAULT_FLOATS,
+    };
+    let mut ipc_tuned = false;
     let mut rest = args.into_iter();
     while let Some(flag) = rest.next() {
         match flag.as_str() {
@@ -202,8 +279,49 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Args, ArgsError>
                 }
                 out.render_scale_percent = n;
             }
+            "--ipc-test" => {
+                ipc_mode = Some(match value(&flag, rest.next())?.as_str() {
+                    "json" => IpcMode::Json,
+                    "raw" => IpcMode::Raw,
+                    other => {
+                        return Err(invalid(format!(
+                            "{flag}: expected json or raw, got {other:?}"
+                        )));
+                    }
+                });
+            }
+            "--ipc-hz" => {
+                ipc.hz = in_range(&flag, rest.next(), IPC_HZ_RANGE)?;
+                ipc_tuned = true;
+            }
+            "--ipc-seconds" => {
+                ipc.seconds = in_range(&flag, rest.next(), IPC_SECONDS_RANGE)?;
+                ipc_tuned = true;
+            }
+            "--ipc-floats" => {
+                ipc.floats = in_range(&flag, rest.next(), IPC_FLOATS_RANGE)?;
+                ipc_tuned = true;
+            }
             other => return Err(invalid(format!("unknown option {other:?}"))),
         }
+    }
+    match ipc_mode {
+        Some(mode) => {
+            let needed = u64::from(ipc.seconds) + IPC_REPORT_MARGIN_SECONDS;
+            if out.auto_exit.as_secs() < needed {
+                return Err(invalid(format!(
+                    "--auto-exit-seconds must be at least {needed} for a {} s IPC test",
+                    ipc.seconds
+                )));
+            }
+            out.ipc_test = Some(IpcTest { mode, ..ipc });
+        }
+        None if ipc_tuned => {
+            return Err(invalid(
+                "--ipc-hz, --ipc-seconds and --ipc-floats need --ipc-test",
+            ));
+        }
+        None => {}
     }
     Ok(out)
 }
@@ -259,6 +377,81 @@ mod tests {
         assert!(!args.click_through);
         assert_eq!(args.toggle_every, Some(Duration::from_secs(5)));
         assert_eq!(args.stats_file, Some(PathBuf::from("out/run.json")));
+    }
+
+    #[test]
+    fn parses_the_ipc_test_options() {
+        assert_eq!(parse_strs(&[]).unwrap().ipc_test, None);
+        let args = parse_strs(&[
+            "--ipc-test",
+            "raw",
+            "--ipc-hz",
+            "120",
+            "--ipc-seconds",
+            "20",
+            "--ipc-floats",
+            "200",
+            "--auto-exit-seconds",
+            "28",
+        ])
+        .unwrap();
+        assert_eq!(
+            args.ipc_test,
+            Some(IpcTest {
+                mode: IpcMode::Raw,
+                hz: 120,
+                seconds: 20,
+                floats: 200
+            })
+        );
+        let defaults = parse_strs(&["--ipc-test", "json", "--auto-exit-seconds", "68"]).unwrap();
+        assert_eq!(
+            defaults.ipc_test,
+            Some(IpcTest {
+                mode: IpcMode::Json,
+                hz: 60,
+                seconds: 60,
+                floats: 370
+            })
+        );
+    }
+
+    #[test]
+    fn ipc_test_must_fit_inside_the_auto_exit() {
+        assert!(message(&["--ipc-test", "json"]).contains("at least 68"));
+        assert!(
+            message(&[
+                "--ipc-test",
+                "json",
+                "--ipc-seconds",
+                "10",
+                "--auto-exit-seconds",
+                "17"
+            ])
+            .contains("at least 18")
+        );
+        assert!(
+            parse_strs(&[
+                "--ipc-test",
+                "json",
+                "--ipc-seconds",
+                "10",
+                "--auto-exit-seconds",
+                "18"
+            ])
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn rejects_bad_ipc_options() {
+        assert!(message(&["--ipc-test", "xml"]).contains("json or raw"));
+        assert!(message(&["--ipc-hz", "60"]).contains("need --ipc-test"));
+        assert!(message(&["--ipc-test", "raw", "--ipc-hz", "0"]).contains("between 1 and 240"));
+        assert!(
+            message(&["--ipc-test", "raw", "--ipc-floats", "20000"])
+                .contains("between 1 and 10000")
+        );
     }
 
     #[test]

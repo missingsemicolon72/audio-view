@@ -1,6 +1,7 @@
 //! AudioView desktop shell. At this stage (M0, spike S1) it only opens the test overlay.
 
 mod args;
+mod ipc_test;
 mod overlay;
 
 use std::process::ExitCode;

@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use serde_json::{Value, json};
+use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{
     AppHandle, Emitter, Manager, Monitor, PhysicalPosition, PhysicalSize, RunEvent, WebviewUrl,
     WebviewWindowBuilder,
@@ -18,6 +19,7 @@ use tauri::{
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 use crate::args::Args;
+use crate::ipc_test;
 
 /// Label of the overlay window; also named in `capabilities/overlay.json`.
 const WINDOW_LABEL: &str = "overlay";
@@ -36,6 +38,10 @@ struct Shared {
     environment: Mutex<Value>,
     /// Every click-through change with its time since start.
     events: Mutex<Vec<Value>>,
+    /// Set once the S3 IPC test has been started, so it cannot run twice.
+    ipc_started: AtomicBool,
+    /// The S3 sender's own summary, once it has finished.
+    ipc_sender: Mutex<Option<Value>>,
 }
 
 impl Shared {
@@ -46,6 +52,8 @@ impl Shared {
             page_stats: Mutex::new(None),
             environment: Mutex::new(Value::Null),
             events: Mutex::new(Vec::new()),
+            ipc_started: AtomicBool::new(false),
+            ipc_sender: Mutex::new(None),
         }
     }
 
@@ -75,7 +83,34 @@ fn get_overlay_state(shared: tauri::State<'_, Arc<Shared>>, args: tauri::State<'
         "remainingMs": u64::try_from(remaining.as_millis()).unwrap_or(u64::MAX),
         "render": args.render.as_str(),
         "renderScale": f64::from(args.render_scale_percent) / 100.0,
+        "ipcTest": args.ipc_test.map(|t| json!({
+            "mode": t.mode.as_str(),
+            "hz": t.hz,
+            "seconds": t.seconds,
+            "floats": t.floats,
+        })),
     })
+}
+
+/// Spike S3: the page calls this with a channel to start the test set by `--ipc-test`.
+#[tauri::command]
+fn start_ipc_test(
+    on_frame: Channel<InvokeResponseBody>,
+    shared: tauri::State<'_, Arc<Shared>>,
+    args: tauri::State<'_, Args>,
+) -> Result<(), String> {
+    let Some(test) = args.ipc_test else {
+        return Err("no --ipc-test was given".to_owned());
+    };
+    if shared.ipc_started.swap(true, Ordering::SeqCst) {
+        return Err("the IPC test has already been started".to_owned());
+    }
+    let report_shared = Arc::clone(shared.inner());
+    ipc_test::spawn(on_frame, test, shared.started, move |summary| {
+        println!("ipc test finished: {summary}");
+        *lock(&report_shared.ipc_sender) = Some(summary);
+    })
+    .map_err(|e| format!("could not start the IPC sender: {e}"))
 }
 
 /// Flips or sets click-through on the overlay window and tells the page.
@@ -182,6 +217,7 @@ fn write_report(args: &Args, shared: &Shared) {
         "click_through_events": lock(&shared.events).clone(),
         "click_through_at_exit": shared.click_through.load(Ordering::SeqCst),
         "page_stats": lock(&shared.page_stats).clone(),
+        "ipc_sender": lock(&shared.ipc_sender).clone(),
     });
     let result = serde_json::to_string_pretty(&report)
         .map_err(|e| e.to_string())
@@ -227,7 +263,11 @@ pub fn run(args: Args) -> Result<(), Box<dyn Error>> {
         )
         .manage(Arc::clone(&shared))
         .manage(args.clone())
-        .invoke_handler(tauri::generate_handler![report_stats, get_overlay_state])
+        .invoke_handler(tauri::generate_handler![
+            report_stats,
+            get_overlay_state,
+            start_ipc_test
+        ])
         .setup(move |app| {
             let handle = app.handle().clone();
             let shared = setup_shared;

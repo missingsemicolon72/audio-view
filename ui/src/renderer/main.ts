@@ -4,7 +4,14 @@ import { APP_NAME } from "./app-info";
 import { FrameStats } from "./frame-stats";
 import { createOverlayRenderer, DEFAULT_RENDER_OPTIONS, type RenderOptions } from "./gl";
 import { createHud } from "./hud";
-import { OVERLAY_STATE_EVENT, type OverlayStartState, type OverlayState } from "./overlay-state";
+import type { IpcSummary } from "./ipc-stats";
+import { startIpcTest, type IpcTestRun } from "./ipc-test";
+import {
+  OVERLAY_STATE_EVENT,
+  type IpcTestConfig,
+  type OverlayStartState,
+  type OverlayState,
+} from "./overlay-state";
 import "./style.css";
 
 /** How often the frame-timing summary is sent to the shell, in milliseconds. */
@@ -29,11 +36,13 @@ async function start(): Promise<void> {
   let clickThrough: boolean | null = null;
   let exitAtMs: number | null = null;
   let options: RenderOptions = DEFAULT_RENDER_OPTIONS;
+  let ipcConfig: IpcTestConfig | null = null;
   if (inTauri) {
     const initial = await invoke<OverlayStartState>("get_overlay_state");
     clickThrough = initial.clickThrough;
     exitAtMs = performance.now() + initial.remainingMs;
     options = { blank: initial.render === "blank", scale: initial.renderScale };
+    ipcConfig = initial.ipcTest;
     await listen<OverlayState>(OVERLAY_STATE_EVENT, (event) => {
       clickThrough = event.payload.clickThrough;
     });
@@ -52,6 +61,19 @@ async function start(): Promise<void> {
   let previousFrameMs: number | null = null;
   let lastReportMs = 0;
   let lastHudMs = 0;
+  let ipcRun: IpcTestRun | null = null;
+  let ipcSummary: IpcSummary | null = null;
+
+  const ipcReport = (): object | null =>
+    ipcRun === null
+      ? null
+      : {
+          config: ipcRun.config,
+          received: ipcRun.received(),
+          badMessages: ipcRun.badMessages(),
+          rawBytesPerFrame: ipcRun.rawBytesPerFrame(),
+          summary: ipcSummary,
+        };
 
   const report = (nowMs: number): void => {
     if (!inTauri) return;
@@ -64,6 +86,7 @@ async function start(): Promise<void> {
       screen: { width: window.screen.width, height: window.screen.height },
       gl: renderer.info,
       render: options,
+      ipc: ipcReport(),
     };
     invoke("report_stats", { stats: summary }).catch(() => undefined);
   };
@@ -76,6 +99,9 @@ async function start(): Promise<void> {
 
     if (previousFrameMs !== null) stats.record(nowMs - previousFrameMs, jsMs);
     previousFrameMs = nowMs;
+    if (ipcRun !== null && ipcSummary === null && ipcRun.finished(nowMs)) {
+      ipcSummary = ipcRun.summary();
+    }
 
     if (nowMs - lastHudMs >= HUD_INTERVAL_MS) {
       lastHudMs = nowMs;
@@ -90,6 +116,11 @@ async function start(): Promise<void> {
         `${s.fps.toFixed(1)} fps | interval p95 ${s.intervalMs.p95.toFixed(1)} ms | js ${s.jsMs.mean.toFixed(2)} ms`,
         `canvas ${canvas.width}x${canvas.height} @ dpr ${window.devicePixelRatio.toFixed(2)} | ${renderLabel} | alpha ${renderer.info.premultipliedAlpha ? "premultiplied" : "NOT premultiplied"}`,
         renderer.info.renderer,
+        ...(ipcRun === null
+          ? []
+          : [
+              `IPC ${ipcRun.config.mode}: ${ipcRun.received()}/${ipcRun.expected} frames${ipcSummary === null ? "" : ` | done, jitter p95 ${ipcSummary.jitterMs.p95.toFixed(2)} ms`}`,
+            ]),
       ]);
     }
     if (nowMs - lastReportMs >= REPORT_INTERVAL_MS) {
@@ -99,6 +130,9 @@ async function start(): Promise<void> {
     requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);
+
+  // Started after the render loop, so the test runs under the normal rendering load.
+  if (ipcConfig !== null) ipcRun = await startIpcTest(ipcConfig);
 }
 
 start().catch((error: unknown) => {
