@@ -120,6 +120,10 @@ What this shows:
 
 **On performance, S1 shows a large gap against §8.1.** A full-screen overlay at 60 fps costs about 45 to 66 % of this integrated GPU in total (app plus DWM), against a target of under 10 %, and about 44 points of that is the WebView2 and compositing floor rather than our drawing. With this architecture the target cannot be met at full screen and 60 fps. It may be reachable with a lower frame rate when the music is calm or silent, smaller overlay regions, and a reduced render scale. Whether that is enough, or the fallback in §12 (a native renderer behind the same `FeatureFrame` interface) is needed, is an owner decision; the floor of a native renderer, which still needs DWM blending, has not been measured.
 
+## Decision
+
+The owner chose to accept S1 and keep the WebView2 renderer, settling GPU cost at a later stage (2026-11-30). See `docs/decisions/001-keep-webview2-renderer-despite-gpu-cost.md`.
+
 ## Findings and follow-ups
 
 1. **GPU use is far above the §8.1 target, and mostly not because of our drawing** (see the GPU diagnostics). In the app alone it was about 13 % for a 1080x608 window and about 33 to 40 % full screen. Including DWM, a full-screen overlay costs 45 to 66 % of the whole GPU, against a target of under 10 %. Levers measured so far: render scale (half resolution removes about 17 points of the visual's own cost). Levers not yet tried: a lower frame rate when calm or silent (§7.2 already plans idle throttling), smaller overlay regions, and WebView2/ANGLE settings. Engine utilisation is relative to the GPU's current clock, so absolute numbers on an iGPU are approximate, but the ratios between runs taken minutes apart are meaningful.

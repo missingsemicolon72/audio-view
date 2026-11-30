@@ -15,6 +15,10 @@ Direct dependencies of `src-tauri` (the app shell). Add a row here in the same c
 | tauri-build | 2.7.6 | Apache-2.0 OR MIT | Build script (manifest, icon, ACL schemas) | Required by tauri | 2026-11-25, cargo-deny 0.22.0 |
 | tauri-plugin-global-shortcut | 2.4.1 | Apache-2.0 OR MIT | Escape hotkeys for the overlay (G16) | Official Tauri plugin | 2026-11-25, cargo-deny 0.22.0 |
 | serde_json | 1.0.154 | MIT OR Apache-2.0 | JSON for the spike run report and IPC values | Standard | 2026-11-25, cargo-deny 0.22.0 |
+| wasapi (viz-capture) | 0.28.0 | MIT | WASAPI loopback and process-loopback capture; **in the capture path** | Named in §5 | 2026-11-30, cargo-deny 0.22.0 |
+| windows-version (viz-capture) | 0.100.0 | MIT OR Apache-2.0 | Windows build number for the per-app capture check | Tiny official windows-rs crate | 2026-11-30, cargo-deny 0.22.0 |
+| thiserror (viz-capture) | 2.0.21 | MIT OR Apache-2.0 | Library error type | §14 convention | 2026-11-30, cargo-deny 0.22.0 |
+| sysinfo (viz-capture, dev only) | 0.40.4 | MIT | Process lookup in the S2 example | Named in §9 | 2026-11-30, cargo-deny 0.22.0 |
 
 No HTTP or TLS crate (`reqwest`, `hyper`, `rustls`, `openssl`, `ring`) is in the Windows build graph of `audioview`, checked on 2026-11-25 with `cargo tree -p audioview --target x86_64-pc-windows-msvc -i <crate>`. `tokio` is, through Tauri. The lockfile does list `reqwest` and `hyper` for other platforms or features, which do not apply to our Windows-only build.
 

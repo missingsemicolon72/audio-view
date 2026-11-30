@@ -368,6 +368,8 @@ cargo tauri dev                                  # run the app
 cargo tauri build --no-bundle                    # release exe without an installer (target/release/audioview.exe; --help lists its options)
 powershell -File scripts/observe-overlay.ps1     # PowerShell-only: CPU/GPU, click-through and focus of a running overlay
 node scripts/make-placeholder-icon.mjs           # regenerate src-tauri/icons/icon.ico
+cargo run -p viz-capture --example s2_capture -- --source system|pid:N|exe:NAME   # print capture levels only (G1)
+cargo run -p viz-capture --example s2_tone -- --seconds 5   # AUDIBLE test tone: warn the owner one message ahead
 cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
