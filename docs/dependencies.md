@@ -48,6 +48,19 @@ Whole lockfile on 2026-11-24 (165 packages, all dev-only): 121 MIT, 15 Apache-2.
 | @isaacs/nonrecursive-glob-match 1.1.0 | BlueOak-1.0.0 | `minimatch` |
 | tslib 2.9.1 | 0BSD | optional only: `@emnapi/*` and `@tybys/wasm-util` (WebAssembly fallbacks); not installed on this Windows machine, but present in the lockfile |
 
+## CI actions
+
+GitHub Actions used by `.github/workflows/ci.yml`. They do not ship in the app, but §9 is still applied. All are pinned to commit SHAs; licences were read from each repository's LICENSE file on 2026-11-30.
+
+| Action | Version (SHA) | Licence |
+|---|---|---|
+| actions/checkout | v7.0.1 (`3d3c42e5`) | MIT |
+| actions/setup-node | v7.1.0 (`949feb24`) | MIT |
+| actions/cache | v6.1.0 (`55cc8345`) | MIT |
+| taiki-e/install-action | v2.90.11 (`073e1fd0`) | Apache-2.0 OR MIT |
+
+Not used: `Swatinem/rust-cache`, which is LGPL-3.0; `actions/cache` does the same job.
+
 ## Pre-check of planned Rust dependencies (2026-11-24)
 
 Not added to the repo. These are the crates CLAUDE.md names or that M0/M1 will almost certainly need, resolved together in a throwaway project and checked with our real `deny.toml` using `cargo-deny 0.22.0`. Versions are the latest at that date. The real check still has to be repeated, and the table above filled in, when each crate is actually added.
