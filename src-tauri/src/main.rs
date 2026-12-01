@@ -1,6 +1,8 @@
-//! AudioView desktop shell. At this stage (M0, spike S1) it only opens the test overlay.
+//! AudioView desktop shell. At this stage (M1) it opens the overlay and streams FeatureFrames
+//! from the audio engine (system mix) to it.
 
 mod args;
+mod features;
 mod ipc_test;
 mod overlay;
 

@@ -1,6 +1,7 @@
-//! The S1 overlay spike: one transparent, borderless, topmost window that hosts the WebGL2
-//! test pattern, with a global hotkey to toggle click-through and another to quit (CLAUDE.md
-//! section 12, M0; guardrails G16 and G17).
+//! The overlay: one transparent, borderless, topmost window that hosts the WebGL2 renderer,
+//! with a global hotkey to toggle click-through and another to quit (CLAUDE.md section 12;
+//! guardrails G16 and G17). Built in spike S1; since M1 it also streams FeatureFrames from the
+//! audio engine to the page (`features`).
 //!
 //! The window never takes keyboard focus, click-through defaults to on, and the process quits
 //! on its own after `--auto-exit-seconds`, so the owner cannot be trapped behind it.
@@ -19,6 +20,7 @@ use tauri::{
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 use crate::args::Args;
+use crate::features::FeatureStream;
 use crate::ipc_test;
 
 /// Label of the overlay window; also named in `capabilities/overlay.json`.
@@ -42,6 +44,8 @@ struct Shared {
     ipc_started: AtomicBool,
     /// The S3 sender's own summary, once it has finished.
     ipc_sender: Mutex<Option<Value>>,
+    /// The audio engine and its stream to the page.
+    features: FeatureStream,
 }
 
 impl Shared {
@@ -54,6 +58,7 @@ impl Shared {
             events: Mutex::new(Vec::new()),
             ipc_started: AtomicBool::new(false),
             ipc_sender: Mutex::new(None),
+            features: FeatureStream::default(),
         }
     }
 
@@ -111,6 +116,16 @@ fn start_ipc_test(
         *lock(&report_shared.ipc_sender) = Some(summary);
     })
     .map_err(|e| format!("could not start the IPC sender: {e}"))
+}
+
+/// The page calls this with a channel to receive FeatureFrames from the audio engine. Runs
+/// off the main thread, because replacing a running engine waits for its threads to end.
+#[tauri::command(async)]
+fn start_feature_stream(
+    on_frame: Channel<InvokeResponseBody>,
+    shared: tauri::State<'_, Arc<Shared>>,
+) -> Result<(), String> {
+    shared.features.start(on_frame)
 }
 
 /// Flips or sets click-through on the overlay window and tells the page.
@@ -218,6 +233,7 @@ fn write_report(args: &Args, shared: &Shared) {
         "click_through_at_exit": shared.click_through.load(Ordering::SeqCst),
         "page_stats": lock(&shared.page_stats).clone(),
         "ipc_sender": lock(&shared.ipc_sender).clone(),
+        "feature_stream": shared.features.report(),
     });
     let result = serde_json::to_string_pretty(&report)
         .map_err(|e| e.to_string())
@@ -266,7 +282,8 @@ pub fn run(args: Args) -> Result<(), Box<dyn Error>> {
         .invoke_handler(tauri::generate_handler![
             report_stats,
             get_overlay_state,
-            start_ipc_test
+            start_ipc_test,
+            start_feature_stream
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -362,6 +379,7 @@ pub fn run(args: Args) -> Result<(), Box<dyn Error>> {
     app.run(move |_app, event| {
         if let RunEvent::Exit = event {
             write_report(&args, &exit_shared);
+            exit_shared.features.stop();
         }
     });
     Ok(())

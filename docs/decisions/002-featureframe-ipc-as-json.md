@@ -22,3 +22,12 @@ Send FeatureFrames as JSON over a `Channel`, serialized from typed Rust structs 
 - The page gets plain objects matching the generated types; no hand-written byte decoding.
 - Frame size is a tested budget. If a later field (for example a larger waveform) pushes a frame over 8 KB, the options are: reduce precision, send the waveform less often, or move to a binary format with its own ADR.
 - Raw transport stays available behind the same `FeatureSource` interface if measurements ever favour it.
+
+## Measured with real frames (M1 task 4, 2026-12-01)
+
+`audioview.exe --auto-exit-seconds 30 --size 560x200 --stats-file out/...`, system mix, release build, laptop on mains. The page computed the statistics over its last 600 frames (10 s), using each frame's capture time `t` in place of S3's send time, so the numbers are end-to-end (engine plus channel):
+
+- 1794 frames forwarded by the shell, 0 lost, 0 out of order, 0 malformed. Arrival interval mean 16.66 ms (60 Hz). The page rendered at 60 fps.
+- Delivery jitter (|arrival spacing − capture spacing|): p50 2.1 ms, p95 9.2 ms, max 12.8 ms. Delay above the fastest frame: p50 7.3 ms, p95 12.2 ms, max 13.9 ms.
+- The engine's own capture-to-emit latency in the same run: p50 7.1 ms, p95 12.0 ms, max 13.9 ms. So almost all of the spread comes from audio arriving in 10 ms WASAPI packets, not from the channel. The channel's share cannot be isolated without a send timestamp in the frame. Judging by the matching percentiles, it is within S3's 1–2.6 ms p95.
+- Consequence for the renderer: its jitter buffer must hold frames back by at least about 14 ms beyond the fastest delivery, or it will run dry.

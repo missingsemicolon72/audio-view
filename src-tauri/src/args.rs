@@ -39,6 +39,9 @@ IPC test (spike S3): stream synthetic frames from Rust to the page and time thei
   --ipc-floats <n>             f32 values per frame, 1 to 10000 (default 370, about one
                                FeatureFrame)
 
+Unless --ipc-test is given, the overlay captures the system mix and streams FeatureFrames to
+the page (levels and spectra only; no audio is recorded).
+
 While running: Ctrl+Alt+Shift+O toggles click-through, Ctrl+Alt+Shift+Q quits.";
 
 /// What the page draws.

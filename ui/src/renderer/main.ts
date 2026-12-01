@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { APP_NAME } from "./app-info";
+import { startFeatureStream, type FeatureStream } from "./feature-stream";
 import { FrameStats } from "./frame-stats";
 import { createOverlayRenderer, DEFAULT_RENDER_OPTIONS, type RenderOptions } from "./gl";
 import { createHud } from "./hud";
@@ -24,6 +25,22 @@ document.title = APP_NAME;
 
 /** False when the page runs in a plain browser (npm run dev) instead of the Tauri shell. */
 const inTauri = "__TAURI_INTERNALS__" in window;
+const TITLE = `${APP_NAME} overlay (M1 dev)`;
+
+/** One HUD line about the live FeatureFrame stream. */
+function streamLine(stream: FeatureStream): string {
+  const s = stream.summary();
+  const rate = s.arrivalIntervalMs.mean > 0 ? 1000 / s.arrivalIntervalMs.mean : 0;
+  const frame = stream.latest();
+  const level =
+    frame === null
+      ? "no frames yet"
+      : frame.level.silent
+        ? "silent"
+        : `rms ${(20 * Math.log10(Math.max(frame.level.rms, Number.MIN_VALUE))).toFixed(1)} dBFS`;
+  const bad = stream.badMessages() > 0 ? ` | bad ${stream.badMessages()}` : "";
+  return `audio: ${rate.toFixed(1)} frames/s | lost ${s.lost} | jitter p95 ${s.jitterMs.p95.toFixed(1)} ms | ${level}${bad}`;
+}
 
 async function start(): Promise<void> {
   const app = document.getElementById("app");
@@ -53,7 +70,7 @@ async function start(): Promise<void> {
   try {
     renderer = createOverlayRenderer(canvas, options);
   } catch (error) {
-    hud.setLines([`${APP_NAME} overlay spike (S1)`, `FAILED: ${String(error)}`]);
+    hud.setLines([TITLE, `FAILED: ${String(error)}`]);
     return;
   }
 
@@ -63,6 +80,8 @@ async function start(): Promise<void> {
   let lastHudMs = 0;
   let ipcRun: IpcTestRun | null = null;
   let ipcSummary: IpcSummary | null = null;
+  let stream: FeatureStream | null = null;
+  let streamError: string | null = null;
 
   const ipcReport = (): object | null =>
     ipcRun === null
@@ -87,6 +106,14 @@ async function start(): Promise<void> {
       gl: renderer.info,
       render: options,
       ipc: ipcReport(),
+      featureStream:
+        stream === null
+          ? { error: streamError }
+          : {
+              received: stream.received(),
+              badMessages: stream.badMessages(),
+              lastTenSeconds: stream.summary(),
+            },
     };
     invoke("report_stats", { stats: summary }).catch(() => undefined);
   };
@@ -110,12 +137,17 @@ async function start(): Promise<void> {
       const remaining =
         exitAtMs === null ? "n/a" : `${Math.max(0, Math.ceil((exitAtMs - nowMs) / 1000))} s`;
       hud.setLines([
-        `${APP_NAME} overlay spike (S1)`,
+        TITLE,
         `click-through: ${state}   exits in: ${remaining}`,
         HOTKEY_HELP,
         `${s.fps.toFixed(1)} fps | interval p95 ${s.intervalMs.p95.toFixed(1)} ms | js ${s.jsMs.mean.toFixed(2)} ms`,
         `canvas ${canvas.width}x${canvas.height} @ dpr ${window.devicePixelRatio.toFixed(2)} | ${renderLabel} | alpha ${renderer.info.premultipliedAlpha ? "premultiplied" : "NOT premultiplied"}`,
         renderer.info.renderer,
+        ...(stream !== null
+          ? [streamLine(stream)]
+          : streamError !== null
+            ? [`audio: FAILED: ${streamError}`]
+            : []),
         ...(ipcRun === null
           ? []
           : [
@@ -131,8 +163,17 @@ async function start(): Promise<void> {
   };
   requestAnimationFrame(frame);
 
-  // Started after the render loop, so the test runs under the normal rendering load.
-  if (ipcConfig !== null) ipcRun = await startIpcTest(ipcConfig);
+  // Started after the render loop, so they run under the normal rendering load. The S3 test
+  // runs alone, so audio frames do not skew its timing.
+  if (ipcConfig !== null) {
+    ipcRun = await startIpcTest(ipcConfig);
+  } else if (inTauri) {
+    try {
+      stream = await startFeatureStream();
+    } catch (error) {
+      streamError = String(error);
+    }
+  }
 }
 
 start().catch((error: unknown) => {
