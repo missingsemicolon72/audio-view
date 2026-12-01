@@ -73,6 +73,9 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: cargo test
         run: cargo test --workspace
+      # cargo test regenerates ui/src/shared with ts-rs; the committed copy must match (§14).
+      - name: Generated TS types are committed and current
+        run: if (git status --porcelain -- ui/src/shared) { git status -- ui/src/shared; git diff -- ui/src/shared; exit 1 }
 
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:

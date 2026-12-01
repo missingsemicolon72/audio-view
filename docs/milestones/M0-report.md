@@ -1,7 +1,7 @@
 # M0 milestone report: foundations and risk spikes
 
 - Date: 2026-11-30
-- Status: **complete**. Waiting for the owner's go before M1 (§12 gate).
+- Status: **complete**. The owner gave the go for M1 on 2026-11-30.
 
 ## What was built
 
@@ -21,7 +21,7 @@
 ## Evidence
 
 - **Tests:** 67 passing: 20 Rust (14 app, 6 capture), 14 Vitest, 33 Node script tests.
-- **CI:** all 15 workflow steps pass locally, in workflow order, from a clean `npm ci`. The workflow itself has not run on GitHub yet; it runs on the next push.
+- **CI:** all 15 workflow steps pass locally, in workflow order, from a clean `npm ci`, and the owner reports the first GitHub run succeeded (2026-11-30).
 - **S1** (`docs/spikes/S1-overlay.md`):
   - 60.00 fps with no missed frames at full screen;
   - correct placement at 150 % and 100 % DPI, including a negative-origin monitor;

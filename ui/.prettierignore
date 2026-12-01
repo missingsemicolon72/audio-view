@@ -2,3 +2,5 @@ node_modules
 dist
 coverage
 package-lock.json
+# Generated from Rust by ts-rs (cargo test -p viz-features); never edited by hand.
+src/shared
