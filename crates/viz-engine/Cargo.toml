@@ -1,0 +1,17 @@
+[package]
+name = "viz-engine"
+description = "AudioView engine: capture thread, packet ring, analysis thread and the FeatureFrame stream."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+thiserror = "2.0.21"
+viz-capture = { version = "0.0.0", path = "../viz-capture" }
+viz-dsp = { version = "0.0.0", path = "../viz-dsp" }
+viz-features = { version = "0.0.0", path = "../viz-features" }

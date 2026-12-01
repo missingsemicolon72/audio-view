@@ -11,14 +11,14 @@
 use std::ffi::OsStr;
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use sysinfo::{Pid, ProcessRefreshKind, RefreshKind, System};
 use viz_capture::{
-    CHANNELS, LevelMeter, Packet, SAMPLE_RATE_HZ, Source, run_capture, supports_process_loopback,
-    to_dbfs, windows_build,
+    CHANNELS, CaptureControl, LevelMeter, Packet, SAMPLE_RATE_HZ, Source, run_capture,
+    supports_process_loopback, to_dbfs, windows_build,
 };
 
 const USAGE: &str = "\
@@ -174,17 +174,17 @@ fn capture_once(
     shared: &Arc<Shared>,
     summary: &mut Summary,
 ) -> Result<bool, String> {
-    let stop = Arc::new(AtomicBool::new(false));
+    let control = Arc::new(CaptureControl::default());
     let frames_per_level =
         (u128::from(SAMPLE_RATE_HZ) * options.interval.as_millis() / 1000) as usize;
-    let thread_stop = Arc::clone(&stop);
+    let thread_control = Arc::clone(&control);
     let thread_shared = Arc::clone(shared);
     let handle = thread::Builder::new()
         .name("capture".to_owned())
         .spawn(move || {
             let mut meter = LevelMeter::default();
             let mut frames_since = 0usize;
-            run_capture(source, &thread_stop, |packet: Packet<'_>| {
+            run_capture(source, &thread_control, |packet: Packet<'_>| {
                 let s = &thread_shared;
                 let frames = packet.samples.len() / CHANNELS;
                 s.packets.fetch_add(1, Ordering::Relaxed);
@@ -266,9 +266,9 @@ fn capture_once(
             }
         }
     }
-    stop.store(true, Ordering::Relaxed);
+    control.stop.store(true, Ordering::Relaxed);
     match handle.join() {
-        Ok(Ok(())) => Ok(target_exited),
+        Ok(Ok(_)) => Ok(target_exited),
         Ok(Err(error)) => Err(format!("capture failed: {error}")),
         Err(_) => Err("the capture thread panicked".to_owned()),
     }

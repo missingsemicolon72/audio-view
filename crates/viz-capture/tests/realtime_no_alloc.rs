@@ -1,13 +1,15 @@
 //! The real-time path must not allocate once it is running (§4.2, §8.2, G9).
 //!
 //! Measuring allocations needs a global allocator, which needs `unsafe`, and `viz-capture` is
-//! the only crate allowed `unsafe` (G9). So the check for the analysis path lives here too: it
-//! covers what the capture thread hands its packets to (downmix, then STFT analysis).
+//! the only crate allowed `unsafe` (G9). So this file checks the whole path a packet takes
+//! after WASAPI hands it over: packet ring (with downmix) on the capture thread, then STFT
+//! analysis on the analysis thread.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use viz_dsp::{Analyzer, DspConfig, downmix};
+use viz_capture::packet_ring;
+use viz_dsp::{Analyzer, DspConfig};
 
 /// Stereo samples in one 10 ms WASAPI packet at 48 kHz (spike S2).
 const PACKET_SAMPLES: usize = 960;
@@ -73,23 +75,28 @@ fn allocations_during(f: impl FnOnce()) -> usize {
 }
 
 #[test]
-fn analysis_allocates_nothing_once_running() {
+fn the_packet_path_allocates_nothing_once_running() {
     let mut analyzer = Analyzer::new(DspConfig::default()).unwrap();
+    let (mut writer, mut reader) = packet_ring(48_000, 256);
     // One second of interleaved stereo at 48 kHz, delivered in 10 ms packets as WASAPI does.
     let stereo: Vec<f32> = (0..96_000).map(|i| 0.3 * (i as f32 * 0.01).sin()).collect();
-    let mut mono = vec![0.0f32; PACKET_SAMPLES / 2];
     let mut frames = 0usize;
+    let mut written = 0usize;
     analyzer.push(&[0.0; 4096], |_| {}); // fill the window once
 
     let count = allocations_during(|| {
-        for packet in stereo.chunks(PACKET_SAMPLES) {
-            let n = downmix(packet, 2, &mut mono);
-            analyzer.push(&mono[..n], |_| frames += 1);
+        for (i, packet) in stereo.chunks(PACKET_SAMPLES).enumerate() {
+            written += usize::from(writer.write(packet, 2, i as f64 * 0.01));
+            reader.drain(|[first, second], _arrival| {
+                analyzer.push(first, |_| frames += 1);
+                analyzer.push(second, |_| frames += 1);
+            });
         }
     });
 
+    assert_eq!(written, 100, "every packet should fit");
     assert!(frames >= 90, "expected about 93 frames, got {frames}");
-    assert_eq!(count, 0, "the analysis path allocated {count} times");
+    assert_eq!(count, 0, "the packet path allocated {count} times");
 }
 
 #[test]

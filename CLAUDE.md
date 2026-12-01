@@ -370,6 +370,7 @@ powershell -File scripts/observe-overlay.ps1     # PowerShell-only: CPU/GPU, cli
 node scripts/make-placeholder-icon.mjs           # regenerate src-tauri/icons/icon.ico
 cargo run -p viz-capture --example s2_capture -- --source system|pid:N|exe:NAME   # print capture levels only (G1)
 cargo run -p viz-capture --example s2_tone -- --seconds 5   # AUDIBLE test tone: warn the owner one message ahead
+cargo run -p viz-engine --example engine_monitor -- --seconds 20 [--pid N]   # live engine: frames/s, drops, restarts, latency, levels (G1)
 cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace                           # also regenerates ui/src/shared from Rust (ts-rs); commit the result

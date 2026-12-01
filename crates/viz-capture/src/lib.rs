@@ -2,15 +2,24 @@
 //! This is the only crate where `unsafe` is allowed (G9), and every block needs a
 //! `// SAFETY:` comment. The capture callback must never allocate, lock, log or block (§8.2).
 //!
-//! Spike S2 (M0): [`run_capture`] opens a shared-mode, event-driven loopback stream for
-//! [`Source::SystemMix`] or [`Source::Application`] and hands interleaved `f32` packets to a
-//! sink on the capture thread. [`LevelMeter`] turns packets into RMS and peak levels.
+//! - [`run_capture`] opens a shared-mode, event-driven loopback stream for
+//!   [`Source::SystemMix`] or [`Source::Application`] and hands interleaved `f32` packets to a
+//!   sink on the capture thread, until told to stop or restart through [`CaptureControl`].
+//! - [`DefaultDeviceWatcher`] reports when Windows changes the default output device, so a
+//!   system-mix capture can reopen on the new one (§5).
+//! - [`packet_ring`] carries mono packets and their arrival times from the capture thread to
+//!   the analysis thread, lock-free.
+//! - [`LevelMeter`] turns packets into RMS and peak levels.
+
+mod ring;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+pub use ring::{PacketReader, PacketWriter, packet_ring};
 use wasapi::{
-    AudioCaptureClient, AudioClient, DeviceEnumerator, Direction, Handle, SampleType, StreamMode,
-    WasapiError, WaveFormat,
+    AudioCaptureClient, AudioClient, DeviceEnumerator, DeviceEventCallbacks,
+    DeviceEventRegistration, Direction, Handle, Role, SampleType, StreamMode, WasapiError,
+    WaveFormat,
 };
 
 /// Oldest Windows build with process loopback (`AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS` in
@@ -82,12 +91,36 @@ pub struct Packet<'a> {
     pub discontinuity: bool,
 }
 
-/// Captures `source` on the calling thread until `stop` becomes true.
+/// Flags another thread sets to end a running [`run_capture`].
+#[derive(Debug, Default)]
+pub struct CaptureControl {
+    /// End the capture for good.
+    pub stop: AtomicBool,
+    /// End this stream so the caller can reopen it, for example on a new default device.
+    /// Cleared when `run_capture` opens a stream, since that stream already uses the device
+    /// that is current then.
+    pub restart: AtomicBool,
+}
+
+/// Why [`run_capture`] returned without an error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaptureEnd {
+    Stopped,
+    RestartRequested,
+}
+
+/// Captures `source` on the calling thread until `control` asks it to stop or restart.
 ///
 /// `sink` runs on this thread for every packet and must not allocate, lock, log or block
 /// (G9). All buffers are allocated once, before the stream starts. When nothing is playing,
-/// loopback delivers no packets; that is reported as no sink calls, not as an error.
-pub fn run_capture<F>(source: Source, stop: &AtomicBool, mut sink: F) -> Result<(), CaptureError>
+/// system-mix loopback delivers no packets; that is reported as no sink calls, not as an
+/// error. A device that disappears mid-stream ends the capture with an error; the caller
+/// decides whether to reopen.
+pub fn run_capture<F>(
+    source: Source,
+    control: &CaptureControl,
+    mut sink: F,
+) -> Result<CaptureEnd, CaptureError>
 where
     F: FnMut(Packet<'_>),
 {
@@ -101,6 +134,7 @@ where
     if com.is_err() {
         return Err(CaptureError::Com(com.0));
     }
+    control.restart.store(false, Ordering::Relaxed);
 
     let format = WaveFormat::new(
         32,
@@ -136,26 +170,39 @@ where
     let mut samples = vec![0f32; frames * CHANNELS];
 
     client.start_stream()?;
-    let pumped = pump(&capture, &event, stop, &mut bytes, &mut samples, &mut sink);
+    let pumped = pump(
+        &capture,
+        &event,
+        control,
+        &mut bytes,
+        &mut samples,
+        &mut sink,
+    );
     let stopped = client.stop_stream();
-    pumped?;
+    let end = pumped?;
     stopped?;
-    Ok(())
+    Ok(end)
 }
 
 /// The capture loop proper: no allocation, no locks, no logging (G9).
 fn pump<F>(
     capture: &AudioCaptureClient,
     event: &Handle,
-    stop: &AtomicBool,
+    control: &CaptureControl,
     bytes: &mut [u8],
     samples: &mut [f32],
     sink: &mut F,
-) -> Result<(), CaptureError>
+) -> Result<CaptureEnd, CaptureError>
 where
     F: FnMut(Packet<'_>),
 {
-    while !stop.load(Ordering::Relaxed) {
+    loop {
+        if control.stop.load(Ordering::Relaxed) {
+            return Ok(CaptureEnd::Stopped);
+        }
+        if control.restart.swap(false, Ordering::Relaxed) {
+            return Ok(CaptureEnd::RestartRequested);
+        }
         match event.wait_for_event(EVENT_TIMEOUT_MS) {
             // A timeout only means nothing is playing right now.
             Ok(()) | Err(WasapiError::EventTimeout) => {}
@@ -175,7 +222,35 @@ where
             });
         }
     }
-    Ok(())
+}
+
+/// Calls `on_change` whenever Windows changes the default output device, so a system-mix
+/// capture can reopen on the new one (§5: headphones plugged in, Bluetooth connected).
+/// Notifications stop when the watcher is dropped. `on_change` runs on a Windows notification
+/// thread and must return quickly; setting [`CaptureControl::restart`] is the intended use.
+pub struct DefaultDeviceWatcher {
+    _registration: DeviceEventRegistration,
+}
+
+impl DefaultDeviceWatcher {
+    pub fn new(on_change: impl Fn() + Send + Sync + 'static) -> Result<Self, CaptureError> {
+        let com = wasapi::initialize_mta();
+        if com.is_err() {
+            return Err(CaptureError::Com(com.0));
+        }
+        let enumerator = DeviceEnumerator::new()?;
+        let mut callbacks = DeviceEventCallbacks::new();
+        callbacks.set_default_device_callback(move |direction, role, _id| {
+            // System-mix capture opens the default render device; Windows reports one change
+            // per role, and either of these means the device we would open has changed.
+            if direction == Direction::Render && matches!(role, Role::Console | Role::Multimedia) {
+                on_change();
+            }
+        });
+        Ok(Self {
+            _registration: enumerator.register_notification_callback(callbacks)?,
+        })
+    }
 }
 
 /// Accumulates RMS and peak over interleaved samples. No allocation; safe to use in a sink.
