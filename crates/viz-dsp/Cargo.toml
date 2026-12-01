@@ -1,0 +1,23 @@
+[package]
+name = "viz-dsp"
+description = "Pure DSP for AudioView: STFT, signal level, band levels and spectrum. No OS dependencies, no wall clock, no globals."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bench]]
+name = "analyzer"
+harness = false
+
+[dependencies]
+realfft = "3.5.1"
+thiserror = "2.0.21"
+viz-features = { version = "0.0.0", path = "../viz-features" }
+
+[dev-dependencies]
+criterion = { version = "0.8.2", default-features = false }

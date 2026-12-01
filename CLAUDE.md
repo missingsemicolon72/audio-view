@@ -374,6 +374,7 @@ cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace                           # also regenerates ui/src/shared from Rust (ts-rs); commit the result
 cargo deny check
+cargo bench -p viz-dsp --bench analyzer          # analysis hot-path cost per frame (§8.1 budget)
 npm --prefix ui run dev                          # renderer in a plain browser (no Tauri), uses TimelineSource
 npm --prefix ui run typecheck
 npm --prefix ui run lint

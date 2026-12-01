@@ -28,7 +28,7 @@ pub const MAX_FRAME_JSON_BYTES: usize = 8 * 1024;
 /// Signal level of the analysed audio.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
+#[ts(export, rename_all = "camelCase")]
 pub struct Level {
     /// RMS over the analysis window, linear full scale (1.0 = 0 dBFS).
     pub rms: f32,
@@ -44,7 +44,7 @@ pub struct Level {
 /// structure) and bump [`SCHEMA_VERSION`].
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
+#[ts(export, rename_all = "camelCase")]
 pub struct FeatureFrame {
     pub schema_version: u32,
     /// Capture time of the newest sample in the frame, in seconds on the engine's monotonic

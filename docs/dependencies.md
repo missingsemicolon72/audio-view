@@ -18,6 +18,9 @@ Direct dependencies of `src-tauri` (the app shell). Add a row here in the same c
 | serde (viz-features) | 1.0.229 | MIT OR Apache-2.0 | Serializing FeatureFrame to JSON (ADR 002) | Standard | 2026-11-30, cargo-deny 0.22.0 |
 | ts-rs (viz-features) | 12.0.1 | MIT | Generates the TypeScript types in `ui/src/shared` (§14) | Named in §4.3 | 2026-11-30, cargo-deny 0.22.0 |
 | serde_json (viz-features, dev only) | 1.0.154 | MIT OR Apache-2.0 | Frame-format tests | Standard | 2026-11-30, cargo-deny 0.22.0 |
+| realfft (viz-dsp) | 3.5.1 | MIT | Real-input FFT for the STFT (§6.1) | Named in §6.1; wraps rustfft (MIT OR Apache-2.0) | 2026-12-01, cargo-deny 0.22.0 |
+| thiserror (viz-dsp) | 2.0.21 | MIT OR Apache-2.0 | `ConfigError` | §14 convention | 2026-12-01, cargo-deny 0.22.0 |
+| criterion (viz-dsp, dev only, no default features) | 0.8.2 | Apache-2.0 OR MIT | Hot-path benchmark (§14) | Named in §14 | 2026-12-01, cargo-deny 0.22.0 |
 | wasapi (viz-capture) | 0.28.0 | MIT | WASAPI loopback and process-loopback capture; **in the capture path** | Named in §5 | 2026-11-30, cargo-deny 0.22.0 |
 | windows-version (viz-capture) | 0.100.0 | MIT OR Apache-2.0 | Windows build number for the per-app capture check | Tiny official windows-rs crate | 2026-11-30, cargo-deny 0.22.0 |
 | thiserror (viz-capture) | 2.0.21 | MIT OR Apache-2.0 | Library error type | §14 convention | 2026-11-30, cargo-deny 0.22.0 |
