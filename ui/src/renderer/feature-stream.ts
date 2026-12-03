@@ -15,8 +15,13 @@ export interface FeatureStream {
   summary(): IpcSummary;
 }
 
-/** Asks the shell to start the audio engine and receives its FeatureFrames (ADR 002). */
-export async function startFeatureStream(): Promise<FeatureStream> {
+/**
+ * Asks the shell to start the audio engine and receives its FeatureFrames (ADR 002).
+ * @param onFrame called with every valid frame and its arrival time (`performance.now()`)
+ */
+export async function startFeatureStream(
+  onFrame?: (frame: FeatureFrame, arrivalMs: number) => void,
+): Promise<FeatureStream> {
   const arrivals = new ArrivalWindow(STATS_WINDOW_FRAMES);
   let received = 0;
   let bad = 0;
@@ -31,6 +36,7 @@ export async function startFeatureStream(): Promise<FeatureStream> {
     received += 1;
     latest = message;
     arrivals.push(message.seq, message.t * 1000, arrivalMs);
+    onFrame?.(message, arrivalMs);
   });
   await invoke("start_feature_stream", { onFrame: channel });
 

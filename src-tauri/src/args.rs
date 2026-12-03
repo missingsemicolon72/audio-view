@@ -1,4 +1,4 @@
-//! Command-line options for the S1 overlay spike (CLAUDE.md section 12, M0).
+//! Command-line options of the overlay (spike S1 in M0, the M1 vertical slice since).
 //!
 //! Every run that opens a transparent, topmost window must exit on its own (G17), so
 //! `--auto-exit-seconds` has a default and cannot be switched off.
@@ -24,10 +24,15 @@ Usage: audioview [options]
   --click-through <on|off>     Initial click-through state (default on)
   --toggle-every-seconds <n>   Self-test: flip click-through every n seconds (n >= 1)
   --stats-file <path>          Write a JSON run report to this file on exit
+  --render <bass|pattern|blank>
+                               Draw the bass visual (default), the S1 test pattern, or nothing
+  --source <live|timeline>     Frames from the audio engine (default) or from a built-in
+                               synthetic kick timeline (no audio capture)
+  --pixel-probe                Dev check: read back the overlay's own pixels (never the
+                               desktop) and put brightness statistics in the run report
   --help                       Show this help
 
 GPU diagnostics (spike S1):
-  --render <pattern|blank>     Draw the test pattern (default) or clear to transparent only
   --render-scale-percent <n>   Canvas buffer size as a percentage of device pixels,
                                10 to 100 (default 100); the browser scales it up
 
@@ -39,14 +44,16 @@ IPC test (spike S3): stream synthetic frames from Rust to the page and time thei
   --ipc-floats <n>             f32 values per frame, 1 to 10000 (default 370, about one
                                FeatureFrame)
 
-Unless --ipc-test is given, the overlay captures the system mix and streams FeatureFrames to
-the page (levels and spectra only; no audio is recorded).
+Unless --ipc-test or --source timeline is given, the overlay captures the system mix and
+streams FeatureFrames to the page (levels and spectra only; no audio is recorded).
 
 While running: Ctrl+Alt+Shift+O toggles click-through, Ctrl+Alt+Shift+Q quits.";
 
 /// What the page draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Render {
+    /// The M1 bass-reactive visual.
+    Bass,
     /// The S1 test pattern.
     Pattern,
     /// Clear to transparent every frame and draw nothing (GPU diagnostic).
@@ -56,8 +63,27 @@ pub enum Render {
 impl Render {
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::Bass => "bass",
             Self::Pattern => "pattern",
             Self::Blank => "blank",
+        }
+    }
+}
+
+/// Where the page's FeatureFrames come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrameSource {
+    /// The audio engine, capturing the system mix.
+    Live,
+    /// The page's built-in synthetic kick timeline; no audio is captured.
+    Timeline,
+}
+
+impl FrameSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Live => "live",
+            Self::Timeline => "timeline",
         }
     }
 }
@@ -126,6 +152,10 @@ pub struct Args {
     pub stats_file: Option<PathBuf>,
     /// What the page draws.
     pub render: Render,
+    /// Where the page's frames come from.
+    pub source: FrameSource,
+    /// Read back the overlay's own pixels for the run report.
+    pub pixel_probe: bool,
     /// Canvas buffer size as a percentage of device pixels.
     pub render_scale_percent: u32,
     /// The S3 IPC test to run, if any.
@@ -142,7 +172,9 @@ impl Default for Args {
             click_through: true,
             toggle_every: None,
             stats_file: None,
-            render: Render::Pattern,
+            render: Render::Bass,
+            source: FrameSource::Live,
+            pixel_probe: false,
             render_scale_percent: 100,
             ipc_test: None,
         }
@@ -262,15 +294,28 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Args, ArgsError>
             "--stats-file" => out.stats_file = Some(PathBuf::from(value(&flag, rest.next())?)),
             "--render" => {
                 out.render = match value(&flag, rest.next())?.as_str() {
+                    "bass" => Render::Bass,
                     "pattern" => Render::Pattern,
                     "blank" => Render::Blank,
                     other => {
                         return Err(invalid(format!(
-                            "{flag}: expected pattern or blank, got {other:?}"
+                            "{flag}: expected bass, pattern or blank, got {other:?}"
                         )));
                     }
                 };
             }
+            "--source" => {
+                out.source = match value(&flag, rest.next())?.as_str() {
+                    "live" => FrameSource::Live,
+                    "timeline" => FrameSource::Timeline,
+                    other => {
+                        return Err(invalid(format!(
+                            "{flag}: expected live or timeline, got {other:?}"
+                        )));
+                    }
+                };
+            }
+            "--pixel-probe" => out.pixel_probe = true,
             "--render-scale-percent" => {
                 let n: u32 = number(&flag, rest.next())?;
                 if !RENDER_SCALE_PERCENT_RANGE.contains(&n) {
@@ -458,13 +503,32 @@ mod tests {
     }
 
     #[test]
+    fn parses_the_render_and_source_options() {
+        let defaults = parse_strs(&[]).unwrap();
+        assert_eq!(defaults.render, Render::Bass);
+        assert_eq!(defaults.source, FrameSource::Live);
+        assert!(!defaults.pixel_probe);
+        let args = parse_strs(&[
+            "--render",
+            "pattern",
+            "--source",
+            "timeline",
+            "--pixel-probe",
+        ])
+        .unwrap();
+        assert_eq!(args.render, Render::Pattern);
+        assert_eq!(args.source, FrameSource::Timeline);
+        assert!(args.pixel_probe);
+        assert!(message(&["--source", "mic"]).contains("live or timeline"));
+    }
+
+    #[test]
     fn parses_the_gpu_diagnostic_options() {
         let args = parse_strs(&["--render", "blank", "--render-scale-percent", "50"]).unwrap();
         assert_eq!(args.render, Render::Blank);
         assert_eq!(args.render_scale_percent, 50);
-        assert_eq!(parse_strs(&[]).unwrap().render, Render::Pattern);
         assert_eq!(parse_strs(&[]).unwrap().render_scale_percent, 100);
-        assert!(message(&["--render", "wireframe"]).contains("pattern or blank"));
+        assert!(message(&["--render", "wireframe"]).contains("bass, pattern or blank"));
         assert!(message(&["--render-scale-percent", "5"]).contains("between 10 and 100"));
         assert!(message(&["--render-scale-percent", "101"]).contains("between 10 and 100"));
         assert_eq!(

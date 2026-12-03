@@ -88,6 +88,8 @@ fn get_overlay_state(shared: tauri::State<'_, Arc<Shared>>, args: tauri::State<'
         "remainingMs": u64::try_from(remaining.as_millis()).unwrap_or(u64::MAX),
         "render": args.render.as_str(),
         "renderScale": f64::from(args.render_scale_percent) / 100.0,
+        "source": args.source.as_str(),
+        "pixelProbe": args.pixel_probe,
         "ipcTest": args.ipc_test.map(|t| json!({
             "mode": t.mode.as_str(),
             "hz": t.hz,
@@ -227,6 +229,8 @@ fn write_report(args: &Args, shared: &Shared) {
             "toggle_every_seconds": args.toggle_every.map(|d| d.as_secs()),
             "render": args.render.as_str(),
             "render_scale_percent": args.render_scale_percent,
+            "source": args.source.as_str(),
+            "pixel_probe": args.pixel_probe,
         },
         "environment": lock(&shared.environment).clone(),
         "click_through_events": lock(&shared.events).clone(),
