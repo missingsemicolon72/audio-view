@@ -1,7 +1,8 @@
-//! AudioView desktop shell. At this stage (M1) it opens the overlay and streams FeatureFrames
-//! from the audio engine (system mix) to it.
+//! AudioView desktop shell. At this stage (M1) it opens the overlay, streams FeatureFrames
+//! from the audio engine (system mix) to it, and opens a control window.
 
 mod args;
+mod control;
 mod features;
 mod ipc_test;
 mod overlay;

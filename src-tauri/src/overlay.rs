@@ -7,7 +7,7 @@
 //! on its own after `--auto-exit-seconds`, so the owner cannot be trapped behind it.
 
 use std::error::Error;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
@@ -20,6 +20,7 @@ use tauri::{
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 use crate::args::Args;
+use crate::control;
 use crate::features::FeatureStream;
 use crate::ipc_test;
 use crate::snapshot;
@@ -32,6 +33,8 @@ const WINDOW_TITLE: &str = "AudioView overlay";
 const STATE_EVENT: &str = "overlay-state";
 /// Event sent to the page whenever the HUD is shown or hidden from the shell.
 const HUD_EVENT: &str = "hud-state";
+/// Event sent to the overlay page whenever the visual delay changes.
+const DELAY_EVENT: &str = "delay-state";
 /// Header that carries the picture name in a `save_snapshot` call.
 const SNAPSHOT_NAME_HEADER: &str = "x-snapshot-name";
 
@@ -55,15 +58,25 @@ struct Shared {
     hud_visible: AtomicBool,
     /// Every HUD change made from the shell, with its time since start.
     hud_events: Mutex<Vec<Value>>,
+    /// The visual delay (§4.4) in milliseconds; the shell owns it, the control window sets it
+    /// and the overlay page applies it.
+    visual_delay_ms: AtomicU32,
+    /// Every visual delay change, with its time since start.
+    delay_events: Mutex<Vec<Value>>,
+    /// How many times the control page asked for its state: shows that it loaded.
+    control_requests: AtomicU32,
 }
 
 impl Shared {
-    fn new(click_through: bool, hud: bool) -> Self {
+    fn new(click_through: bool, hud: bool, visual_delay_ms: u32) -> Self {
         Self {
             started: Instant::now(),
             click_through: AtomicBool::new(click_through),
             hud_visible: AtomicBool::new(hud),
             hud_events: Mutex::new(Vec::new()),
+            visual_delay_ms: AtomicU32::new(visual_delay_ms),
+            delay_events: Mutex::new(Vec::new()),
+            control_requests: AtomicU32::new(0),
             page_stats: Mutex::new(None),
             environment: Mutex::new(Value::Null),
             events: Mutex::new(Vec::new()),
@@ -102,6 +115,7 @@ fn get_overlay_state(shared: tauri::State<'_, Arc<Shared>>, args: tauri::State<'
         "source": args.source.as_str(),
         "pixelProbe": args.pixel_probe,
         "hud": shared.hud_visible.load(Ordering::SeqCst),
+        "visualDelayMs": shared.visual_delay_ms.load(Ordering::SeqCst),
         "snapshots": args.snapshot_dir.is_some(),
         "ipcTest": args.ipc_test.map(|t| json!({
             "mode": t.mode.as_str(),
@@ -141,6 +155,33 @@ fn start_feature_stream(
     shared: tauri::State<'_, Arc<Shared>>,
 ) -> Result<(), String> {
     shared.features.start(on_frame)
+}
+
+/// Called by the control page at startup and whenever it needs the current settings.
+#[tauri::command]
+fn get_control_state(shared: tauri::State<'_, Arc<Shared>>, args: tauri::State<'_, Args>) -> Value {
+    shared.control_requests.fetch_add(1, Ordering::SeqCst);
+    json!({
+        "visualDelayMs": shared.visual_delay_ms.load(Ordering::SeqCst),
+        "maxVisualDelayMs": control::VISUAL_DELAY_RANGE_MS.end(),
+        "visualDelayStepMs": control::VISUAL_DELAY_STEP_MS,
+        "delaySelfTest": args.delay_self_test,
+    })
+}
+
+/// Called by the control page when the slider moves: stores the visual delay (§4.4) and tells
+/// the overlay page, which applies it to the next frame it shows.
+#[tauri::command]
+fn set_visual_delay(
+    ms: u32,
+    app: AppHandle,
+    shared: tauri::State<'_, Arc<Shared>>,
+) -> Result<(), String> {
+    let ms = control::validate_delay(ms)?;
+    shared.visual_delay_ms.store(ms, Ordering::SeqCst);
+    lock(&shared.delay_events).push(json!({ "t_ms": shared.uptime_ms(), "visual_delay_ms": ms }));
+    app.emit_to(WINDOW_LABEL, DELAY_EVENT, json!({ "visualDelayMs": ms }))
+        .map_err(|e| format!("could not tell the overlay: {e}"))
 }
 
 /// Dev check: the page sends a PNG of its own canvases as raw bytes, with the picture name in
@@ -288,9 +329,15 @@ fn write_report(args: &Args, shared: &Shared) {
             "pixel_probe": args.pixel_probe,
             "hud_at_start": args.hud,
             "snapshot_dir": args.snapshot_dir,
+            "control": args.control,
+            "visual_delay_ms": args.visual_delay_ms,
+            "delay_self_test": args.delay_self_test,
         },
         "hud_events": lock(&shared.hud_events).clone(),
         "hud_at_exit": shared.hud_visible.load(Ordering::SeqCst),
+        "delay_events": lock(&shared.delay_events).clone(),
+        "visual_delay_ms_at_exit": shared.visual_delay_ms.load(Ordering::SeqCst),
+        "control_state_requests": shared.control_requests.load(Ordering::SeqCst),
         "environment": lock(&shared.environment).clone(),
         "click_through_events": lock(&shared.events).clone(),
         "click_through_at_exit": shared.click_through.load(Ordering::SeqCst),
@@ -314,7 +361,11 @@ fn write_report(args: &Args, shared: &Shared) {
 
 /// Starts the app and blocks until it exits.
 pub fn run(args: Args) -> Result<(), Box<dyn Error>> {
-    let shared = Arc::new(Shared::new(args.click_through, args.hud));
+    let shared = Arc::new(Shared::new(
+        args.click_through,
+        args.hud,
+        args.visual_delay_ms,
+    ));
 
     let modifiers = Modifiers::CONTROL | Modifiers::ALT | Modifiers::SHIFT;
     let toggle_key = Shortcut::new(Some(modifiers), Code::KeyO);
@@ -350,8 +401,20 @@ pub fn run(args: Args) -> Result<(), Box<dyn Error>> {
             get_overlay_state,
             start_ipc_test,
             start_feature_stream,
-            save_snapshot
+            save_snapshot,
+            get_control_state,
+            set_visual_delay
         ])
+        .on_window_event(|window, event| {
+            // The control window is the app's main window: closing it quits, so the overlay
+            // is never left running without its controls.
+            if window.label() == control::WINDOW_LABEL
+                && matches!(event, tauri::WindowEvent::CloseRequested { .. })
+            {
+                println!("control window closed: quitting");
+                window.app_handle().exit(0);
+            }
+        })
         .setup(move |app| {
             let handle = app.handle().clone();
             let shared = setup_shared;
@@ -387,6 +450,9 @@ pub fn run(args: Args) -> Result<(), Box<dyn Error>> {
             window.set_size(size)?;
             window.set_ignore_cursor_events(args.click_through)?;
             window.show()?;
+            if args.control {
+                control::create_window(&handle)?;
+            }
 
             let hotkeys = [
                 ("toggle_click_through", toggle_key),

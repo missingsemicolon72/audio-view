@@ -47,6 +47,14 @@ All in `ui/`. Everything below is dev-only (does not ship) except `@tauri-apps/a
 | globals | 17.14.0 | MIT | Browser/Node global names for ESLint | Part of the ESLint setup | 2026-11-24, check-npm-licenses |
 | prettier | 3.10.1 | MIT | Formatting (`ui/` and `scripts/`) | §14 | 2026-11-24, check-npm-licenses |
 | @types/node | 26.6.6 | MIT | Node typings for config and `scripts/` | Needed to type-check `scripts/` | 2026-11-24, check-npm-licenses |
+| react | 19.3.1 | MIT | Control window UI (the renderer window has no framework, §3); **ships in the control page bundle** | Locked decision (§3) | 2026-12-04, check-npm-licenses |
+| react-dom | 19.3.1 | MIT | Mounts React in the control window; `react-dom/server` is also used by the control tests | Part of React | 2026-12-04, check-npm-licenses |
+| @types/react | 19.3.3 | MIT | Types for React (dev only) | `strict` TypeScript (§14) | 2026-12-04, check-npm-licenses |
+| @types/react-dom | 19.3.0 | MIT | Types for React DOM (dev only) | `strict` TypeScript (§14) | 2026-12-04, check-npm-licenses |
+
+`@vitejs/plugin-react` is deliberately not used: Vite compiles JSX itself from `"jsx": "react-jsx"` in `tsconfig.json`, and the plugin's dev-mode inline preamble script would need `'unsafe-inline'` in the dev CSP. The cost is no React fast refresh (a full reload instead).
+
+`npm audit` (2026-12-04): 0 vulnerabilities in production dependencies; 1 critical in the dev-only `cross-spawn` (7.0.0 to 7.0.6, pulled in by tooling, never shipped), fixable with `npm audit fix`. Not applied in the React task; see the task 7 report.
 
 Whole lockfile on 2026-11-24 (165 packages, all dev-only): 121 MIT, 15 Apache-2.0, 12 MPL-2.0 (`lightningcss` and its platform binaries, pulled in by Vite, used unmodified), 6 BSD-2-Clause, 6 ISC, 2 BSD-3-Clause, plus three packages under licences that were not on the §9 list. The owner approved adding **BlueOak-1.0.0** and **0BSD** to the allowlist on 2026-11-24 (CLAUDE.md §9 and `scripts/npm-license-policy.mjs`; `deny.toml` is unchanged because no Rust crate has needed them yet):
 

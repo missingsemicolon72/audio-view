@@ -6,8 +6,16 @@ export const OVERLAY_STATE_EVENT = "overlay-state";
 /** Event the shell sends whenever the HUD hotkey is pressed (or its self-test timer fires). */
 export const HUD_STATE_EVENT = "hud-state";
 
+/** Event the shell sends whenever the control window changes the visual delay. */
+export const DELAY_STATE_EVENT = "delay-state";
+
 export interface OverlayState {
   clickThrough: boolean;
+}
+
+export interface DelayState {
+  /** Visual delay in milliseconds (§4.4). */
+  visualDelayMs: number;
 }
 
 export interface HudState {
@@ -43,6 +51,8 @@ export interface OverlayStartState extends OverlayState {
   pixelProbe: boolean;
   /** Whether the HUD starts shown. */
   hud: boolean;
+  /** The visual delay at startup, ms. */
+  visualDelayMs: number;
   /** Save pictures of the overlay's own canvases (`--snapshot-dir`). */
   snapshots: boolean;
   /** The IPC test to run, or null for none. */

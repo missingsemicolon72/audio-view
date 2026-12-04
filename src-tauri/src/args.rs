@@ -8,6 +8,8 @@ use std::path::PathBuf;
 use std::str::FromStr;
 use std::time::Duration;
 
+use crate::control::VISUAL_DELAY_RANGE_MS;
+
 /// Auto-exit delay used when `--auto-exit-seconds` is not given (G17). Seconds.
 pub const DEFAULT_AUTO_EXIT_SECONDS: u64 = 30;
 
@@ -36,6 +38,10 @@ Usage: audioview [options]
                                desktop) into this folder
   --toggle-hud-every-seconds <n>
                                Self-test: flip the HUD every n seconds (n >= 1)
+  --control <on|off>           Open the control window (default on). Closing it quits the app.
+  --visual-delay-ms <n>        Initial visual delay, 0 to 500 ms (default 0)
+  --delay-self-test            Self-test: the control window moves its own slider through
+                               250, 500 and 0 ms, 4 s each (needs the control window)
   --help                       Show this help
 
 GPU diagnostics (spike S1):
@@ -169,6 +175,12 @@ pub struct Args {
     pub snapshot_dir: Option<PathBuf>,
     /// Self-test interval for flipping the HUD, or `None` for never.
     pub toggle_hud_every: Option<Duration>,
+    /// Whether to open the control window.
+    pub control: bool,
+    /// Visual delay at startup, milliseconds.
+    pub visual_delay_ms: u32,
+    /// Self-test: the control window sweeps its own slider.
+    pub delay_self_test: bool,
     /// Canvas buffer size as a percentage of device pixels.
     pub render_scale_percent: u32,
     /// The S3 IPC test to run, if any.
@@ -191,6 +203,9 @@ impl Default for Args {
             hud: true,
             snapshot_dir: None,
             toggle_hud_every: None,
+            control: true,
+            visual_delay_ms: 0,
+            delay_self_test: false,
             render_scale_percent: 100,
             ipc_test: None,
         }
@@ -349,6 +364,21 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Args, ArgsError>
             "--toggle-hud-every-seconds" => {
                 out.toggle_hud_every = Some(seconds(&flag, rest.next())?)
             }
+            "--control" => {
+                out.control = match value(&flag, rest.next())?.as_str() {
+                    "on" => true,
+                    "off" => false,
+                    other => {
+                        return Err(invalid(format!(
+                            "{flag}: expected on or off, got {other:?}"
+                        )));
+                    }
+                };
+            }
+            "--visual-delay-ms" => {
+                out.visual_delay_ms = in_range(&flag, rest.next(), VISUAL_DELAY_RANGE_MS)?;
+            }
+            "--delay-self-test" => out.delay_self_test = true,
             "--render-scale-percent" => {
                 let n: u32 = number(&flag, rest.next())?;
                 if !RENDER_SCALE_PERCENT_RANGE.contains(&n) {
@@ -385,6 +415,11 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Args, ArgsError>
             }
             other => return Err(invalid(format!("unknown option {other:?}"))),
         }
+    }
+    if out.delay_self_test && !out.control {
+        return Err(invalid(
+            "--delay-self-test needs the control window (--control on)",
+        ));
     }
     match ipc_mode {
         Some(mode) => {
@@ -576,6 +611,21 @@ mod tests {
         assert!(message(&["--hud", "maybe"]).contains("on or off"));
         assert!(message(&["--toggle-hud-every-seconds", "0"]).contains("at least 1"));
         assert!(message(&["--snapshot-dir"]).contains("needs a value"));
+    }
+
+    #[test]
+    fn parses_the_control_options() {
+        let defaults = parse_strs(&[]).unwrap();
+        assert!(defaults.control);
+        assert_eq!(defaults.visual_delay_ms, 0);
+        assert!(!defaults.delay_self_test);
+        let args = parse_strs(&["--control", "off", "--visual-delay-ms", "120"]).unwrap();
+        assert!(!args.control);
+        assert_eq!(args.visual_delay_ms, 120);
+        assert!(parse_strs(&["--delay-self-test"]).unwrap().delay_self_test);
+        assert!(message(&["--delay-self-test", "--control", "off"]).contains("needs the control"));
+        assert!(message(&["--visual-delay-ms", "501"]).contains("between 0 and 500"));
+        assert!(message(&["--control", "maybe"]).contains("on or off"));
     }
 
     #[test]

@@ -11,8 +11,10 @@ import { delayLine, levelLine, truncate } from "./hud-model";
 import type { IpcSummary } from "./ipc-stats";
 import { startIpcTest, type IpcTestRun } from "./ipc-test";
 import {
+  DELAY_STATE_EVENT,
   HUD_STATE_EVENT,
   OVERLAY_STATE_EVENT,
+  type DelayState,
   type HudState,
   type IpcTestConfig,
   type OverlayStartState,
@@ -91,6 +93,16 @@ async function start(): Promise<void> {
     hudChanges += 1;
   };
 
+  // The visual delay (§4.4) is set from the control window through the shell. The jitter
+  // buffer only exists once the stream has started, so the value is kept here and applied
+  // whenever either side changes.
+  let visualDelayMs = 0;
+  let buffer: JitterBuffer | null = null;
+  const setVisualDelay = (ms: number): void => {
+    visualDelayMs = ms;
+    if (buffer !== null) buffer.delayMs = ms;
+  };
+
   let clickThrough: boolean | null = null;
   let exitAtMs: number | null = null;
   let mode: RenderMode = "bass";
@@ -111,10 +123,14 @@ async function start(): Promise<void> {
     snapshotPlan = initial.snapshots ? new SnapshotPlan() : null;
     ipcConfig = initial.ipcTest;
     hud.setVisible(initial.hud);
+    setVisualDelay(initial.visualDelayMs);
     await listen<OverlayState>(OVERLAY_STATE_EVENT, (event) => {
       clickThrough = event.payload.clickThrough;
     });
     await listen<HudState>(HUD_STATE_EVENT, (event) => setHud(event.payload.visible));
+    await listen<DelayState>(DELAY_STATE_EVENT, (event) =>
+      setVisualDelay(event.payload.visualDelayMs),
+    );
   } else {
     window.addEventListener("keydown", (event) => {
       if (event.key.toLowerCase() === BROWSER_HUD_KEY) setHud(!hud.isVisible());
@@ -142,8 +158,10 @@ async function start(): Promise<void> {
   let stream: FeatureStream | null = null;
   let streamError: string | null = null;
   let source: FeatureSource | null = null;
-  let buffer: JitterBuffer | null = null;
   const snapshotResults: SnapshotResult[] = [];
+  /** Sum and count of the shown frames' ages, per visual delay setting: shows the slider
+   * really moves the picture (the mean age grows by the delay). */
+  const ageByDelay = new Map<number, { sum: number; samples: number }>();
 
   const ipcReport = (): object | null =>
     ipcRun === null
@@ -176,6 +194,13 @@ async function start(): Promise<void> {
         box: hud.isVisible() ? { x: box.x, y: box.y, width: box.width, height: box.height } : null,
       },
       snapshots: snapshotResults,
+      visualDelayMs,
+      frameAgeByDelay: Object.fromEntries(
+        [...ageByDelay].map(([delay, a]) => [
+          String(delay),
+          { samples: a.samples, meanAgeMs: a.sum / a.samples },
+        ]),
+      ),
       probe: probe === null ? null : summarizeProbe(probe.samples),
       ipc: ipcReport(),
       featureStream:
@@ -251,6 +276,13 @@ async function start(): Promise<void> {
     const shown = source?.frameAt(nowMs) ?? null;
     visual.update(dt, nowMs / 1000, shown);
     visual.render(gl);
+    if (buffer !== null && shown !== null) {
+      const age = buffer.ageMs(shown, nowMs);
+      if (age !== null) {
+        const entry = ageByDelay.get(visualDelayMs) ?? { sum: 0, samples: 0 };
+        ageByDelay.set(visualDelayMs, { sum: entry.sum + age, samples: entry.samples + 1 });
+      }
+    }
     probe?.sample(gl, nowMs, visual.status());
 
     // A hidden HUD costs nothing: no text, no plots.
@@ -293,6 +325,7 @@ async function start(): Promise<void> {
     source = new TimelineSource(kickTimeline(), kickTimelineDuration());
   } else {
     const live = new JitterBuffer();
+    live.delayMs = visualDelayMs;
     try {
       stream = await startFeatureStream((f, arrivalMs) => live.push(f, arrivalMs));
       buffer = live;
