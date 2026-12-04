@@ -17,18 +17,17 @@ body {
   height: 100%;
 }
 
+/* The debug HUD is one 2D canvas (text and plots); see hud.ts. */
 #hud {
   position: fixed;
   top: 32px;
   left: 32px;
-  padding: 8px 12px;
   border-radius: 8px;
   background: rgba(0, 0, 0, 0.65);
-  color: #fff;
-  font:
-    12px/1.45 Consolas,
-    monospace;
-  white-space: pre;
   pointer-events: none;
   user-select: none;
+}
+
+#hud[hidden] {
+  display: none;
 }

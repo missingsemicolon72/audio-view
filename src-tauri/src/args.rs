@@ -30,6 +30,12 @@ Usage: audioview [options]
                                synthetic kick timeline (no audio capture)
   --pixel-probe                Dev check: read back the overlay's own pixels (never the
                                desktop) and put brightness statistics in the run report
+  --hud <on|off>               Start with the debug HUD shown (default on) or hidden
+  --snapshot-dir <path>        Dev check: save PNG pictures of the overlay's own canvases
+                               (bass glow and HUD over a dark stand-in background, never the
+                               desktop) into this folder
+  --toggle-hud-every-seconds <n>
+                               Self-test: flip the HUD every n seconds (n >= 1)
   --help                       Show this help
 
 GPU diagnostics (spike S1):
@@ -47,7 +53,8 @@ IPC test (spike S3): stream synthetic frames from Rust to the page and time thei
 Unless --ipc-test or --source timeline is given, the overlay captures the system mix and
 streams FeatureFrames to the page (levels and spectra only; no audio is recorded).
 
-While running: Ctrl+Alt+Shift+O toggles click-through, Ctrl+Alt+Shift+Q quits.";
+While running: Ctrl+Alt+Shift+O toggles click-through, Ctrl+Alt+Shift+H shows or hides the
+HUD, Ctrl+Alt+Shift+Q quits.";
 
 /// What the page draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,6 +163,12 @@ pub struct Args {
     pub source: FrameSource,
     /// Read back the overlay's own pixels for the run report.
     pub pixel_probe: bool,
+    /// Whether the debug HUD is shown at startup.
+    pub hud: bool,
+    /// Where the page may save pictures of its own canvases, if anywhere.
+    pub snapshot_dir: Option<PathBuf>,
+    /// Self-test interval for flipping the HUD, or `None` for never.
+    pub toggle_hud_every: Option<Duration>,
     /// Canvas buffer size as a percentage of device pixels.
     pub render_scale_percent: u32,
     /// The S3 IPC test to run, if any.
@@ -175,6 +188,9 @@ impl Default for Args {
             render: Render::Bass,
             source: FrameSource::Live,
             pixel_probe: false,
+            hud: true,
+            snapshot_dir: None,
+            toggle_hud_every: None,
             render_scale_percent: 100,
             ipc_test: None,
         }
@@ -316,6 +332,23 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Args, ArgsError>
                 };
             }
             "--pixel-probe" => out.pixel_probe = true,
+            "--hud" => {
+                out.hud = match value(&flag, rest.next())?.as_str() {
+                    "on" => true,
+                    "off" => false,
+                    other => {
+                        return Err(invalid(format!(
+                            "{flag}: expected on or off, got {other:?}"
+                        )));
+                    }
+                };
+            }
+            "--snapshot-dir" => {
+                out.snapshot_dir = Some(PathBuf::from(value(&flag, rest.next())?));
+            }
+            "--toggle-hud-every-seconds" => {
+                out.toggle_hud_every = Some(seconds(&flag, rest.next())?)
+            }
             "--render-scale-percent" => {
                 let n: u32 = number(&flag, rest.next())?;
                 if !RENDER_SCALE_PERCENT_RANGE.contains(&n) {
@@ -520,6 +553,29 @@ mod tests {
         assert_eq!(args.source, FrameSource::Timeline);
         assert!(args.pixel_probe);
         assert!(message(&["--source", "mic"]).contains("live or timeline"));
+    }
+
+    #[test]
+    fn parses_the_hud_options() {
+        let defaults = parse_strs(&[]).unwrap();
+        assert!(defaults.hud);
+        assert_eq!(defaults.snapshot_dir, None);
+        assert_eq!(defaults.toggle_hud_every, None);
+        let args = parse_strs(&[
+            "--hud",
+            "off",
+            "--snapshot-dir",
+            "out/shots",
+            "--toggle-hud-every-seconds",
+            "4",
+        ])
+        .unwrap();
+        assert!(!args.hud);
+        assert_eq!(args.snapshot_dir, Some(PathBuf::from("out/shots")));
+        assert_eq!(args.toggle_hud_every, Some(Duration::from_secs(4)));
+        assert!(message(&["--hud", "maybe"]).contains("on or off"));
+        assert!(message(&["--toggle-hud-every-seconds", "0"]).contains("at least 1"));
+        assert!(message(&["--snapshot-dir"]).contains("needs a value"));
     }
 
     #[test]

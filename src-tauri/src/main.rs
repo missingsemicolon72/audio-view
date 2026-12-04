@@ -5,6 +5,7 @@ mod args;
 mod features;
 mod ipc_test;
 mod overlay;
+mod snapshot;
 
 use std::process::ExitCode;
 

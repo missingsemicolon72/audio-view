@@ -22,6 +22,7 @@ use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut,
 use crate::args::Args;
 use crate::features::FeatureStream;
 use crate::ipc_test;
+use crate::snapshot;
 
 /// Label of the overlay window; also named in `capabilities/overlay.json`.
 const WINDOW_LABEL: &str = "overlay";
@@ -29,6 +30,10 @@ const WINDOW_LABEL: &str = "overlay";
 const WINDOW_TITLE: &str = "AudioView overlay";
 /// Event sent to the page whenever click-through changes.
 const STATE_EVENT: &str = "overlay-state";
+/// Event sent to the page whenever the HUD is shown or hidden from the shell.
+const HUD_EVENT: &str = "hud-state";
+/// Header that carries the picture name in a `save_snapshot` call.
+const SNAPSHOT_NAME_HEADER: &str = "x-snapshot-name";
 
 /// State shared between the setup code, the hotkey handler, timers and commands.
 struct Shared {
@@ -46,13 +51,19 @@ struct Shared {
     ipc_sender: Mutex<Option<Value>>,
     /// The audio engine and its stream to the page.
     features: FeatureStream,
+    /// Whether the debug HUD is shown, as last set from the shell.
+    hud_visible: AtomicBool,
+    /// Every HUD change made from the shell, with its time since start.
+    hud_events: Mutex<Vec<Value>>,
 }
 
 impl Shared {
-    fn new(click_through: bool) -> Self {
+    fn new(click_through: bool, hud: bool) -> Self {
         Self {
             started: Instant::now(),
             click_through: AtomicBool::new(click_through),
+            hud_visible: AtomicBool::new(hud),
+            hud_events: Mutex::new(Vec::new()),
             page_stats: Mutex::new(None),
             environment: Mutex::new(Value::Null),
             events: Mutex::new(Vec::new()),
@@ -90,6 +101,8 @@ fn get_overlay_state(shared: tauri::State<'_, Arc<Shared>>, args: tauri::State<'
         "renderScale": f64::from(args.render_scale_percent) / 100.0,
         "source": args.source.as_str(),
         "pixelProbe": args.pixel_probe,
+        "hud": shared.hud_visible.load(Ordering::SeqCst),
+        "snapshots": args.snapshot_dir.is_some(),
         "ipcTest": args.ipc_test.map(|t| json!({
             "mode": t.mode.as_str(),
             "hz": t.hz,
@@ -128,6 +141,48 @@ fn start_feature_stream(
     shared: tauri::State<'_, Arc<Shared>>,
 ) -> Result<(), String> {
     shared.features.start(on_frame)
+}
+
+/// Dev check: the page sends a PNG of its own canvases as raw bytes, with the picture name in
+/// a header, and the shell saves it into `--snapshot-dir` (see `snapshot`).
+#[tauri::command]
+fn save_snapshot(
+    request: tauri::ipc::Request<'_>,
+    args: tauri::State<'_, Args>,
+) -> Result<(), String> {
+    let Some(dir) = &args.snapshot_dir else {
+        return Err("no --snapshot-dir was given".to_owned());
+    };
+    let name = request
+        .headers()
+        .get(SNAPSHOT_NAME_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .ok_or_else(|| format!("missing {SNAPSHOT_NAME_HEADER} header"))?;
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("expected the picture as raw bytes".to_owned());
+    };
+    let path = snapshot::write(dir, name, bytes)?;
+    println!("snapshot saved: {}", path.display());
+    Ok(())
+}
+
+/// Shows or hides the debug HUD and tells the page.
+fn set_hud(app: &AppHandle, shared: &Shared, on: bool, source: &str) {
+    shared.hud_visible.store(on, Ordering::SeqCst);
+    lock(&shared.hud_events).push(json!({
+        "t_ms": shared.uptime_ms(),
+        "visible": on,
+        "source": source,
+    }));
+    println!("HUD {} ({source})", if on { "shown" } else { "hidden" });
+    if let Err(error) = app.emit_to(WINDOW_LABEL, HUD_EVENT, json!({ "visible": on })) {
+        eprintln!("HUD: could not notify the page: {error}");
+    }
+}
+
+fn toggle_hud(app: &AppHandle, shared: &Shared, source: &str) {
+    let now = shared.hud_visible.load(Ordering::SeqCst);
+    set_hud(app, shared, !now, source);
 }
 
 /// Flips or sets click-through on the overlay window and tells the page.
@@ -231,7 +286,11 @@ fn write_report(args: &Args, shared: &Shared) {
             "render_scale_percent": args.render_scale_percent,
             "source": args.source.as_str(),
             "pixel_probe": args.pixel_probe,
+            "hud_at_start": args.hud,
+            "snapshot_dir": args.snapshot_dir,
         },
+        "hud_events": lock(&shared.hud_events).clone(),
+        "hud_at_exit": shared.hud_visible.load(Ordering::SeqCst),
         "environment": lock(&shared.environment).clone(),
         "click_through_events": lock(&shared.events).clone(),
         "click_through_at_exit": shared.click_through.load(Ordering::SeqCst),
@@ -255,10 +314,11 @@ fn write_report(args: &Args, shared: &Shared) {
 
 /// Starts the app and blocks until it exits.
 pub fn run(args: Args) -> Result<(), Box<dyn Error>> {
-    let shared = Arc::new(Shared::new(args.click_through));
+    let shared = Arc::new(Shared::new(args.click_through, args.hud));
 
     let modifiers = Modifiers::CONTROL | Modifiers::ALT | Modifiers::SHIFT;
     let toggle_key = Shortcut::new(Some(modifiers), Code::KeyO);
+    let hud_key = Shortcut::new(Some(modifiers), Code::KeyH);
     let quit_key = Shortcut::new(Some(modifiers), Code::KeyQ);
 
     let hotkey_shared = Arc::clone(&shared);
@@ -274,6 +334,8 @@ pub fn run(args: Args) -> Result<(), Box<dyn Error>> {
                     }
                     if shortcut == &toggle_key {
                         toggle_click_through(app, &hotkey_shared, "hotkey");
+                    } else if shortcut == &hud_key {
+                        toggle_hud(app, &hotkey_shared, "hotkey");
                     } else if shortcut == &quit_key {
                         println!("quit hotkey pressed");
                         app.exit(0);
@@ -287,7 +349,8 @@ pub fn run(args: Args) -> Result<(), Box<dyn Error>> {
             report_stats,
             get_overlay_state,
             start_ipc_test,
-            start_feature_stream
+            start_feature_stream,
+            save_snapshot
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -325,15 +388,20 @@ pub fn run(args: Args) -> Result<(), Box<dyn Error>> {
             window.set_ignore_cursor_events(args.click_through)?;
             window.show()?;
 
-            let hotkeys = [("toggle_click_through", toggle_key), ("quit", quit_key)].map(
-                |(name, shortcut)| match handle.global_shortcut().register(shortcut) {
+            let hotkeys = [
+                ("toggle_click_through", toggle_key),
+                ("toggle_hud", hud_key),
+                ("quit", quit_key),
+            ]
+            .map(|(name, shortcut)| {
+                match handle.global_shortcut().register(shortcut) {
                     Ok(()) => json!({ "name": name, "registered": true }),
                     Err(error) => {
                         eprintln!("hotkey {name}: could not register: {error}");
                         json!({ "name": name, "registered": false, "error": error.to_string() })
                     }
-                },
-            );
+                }
+            });
 
             *lock(&shared.environment) = json!({
                 "monitors": monitors,
@@ -372,6 +440,17 @@ pub fn run(args: Args) -> Result<(), Box<dyn Error>> {
                     loop {
                         std::thread::sleep(every);
                         toggle_click_through(&timer_handle, &timer_shared, "timer");
+                    }
+                });
+            }
+            // Same for the HUD: exercises the shell-to-page path without a key press.
+            if let Some(every) = args.toggle_hud_every {
+                let timer_handle = handle.clone();
+                let timer_shared = Arc::clone(&shared);
+                std::thread::spawn(move || {
+                    loop {
+                        std::thread::sleep(every);
+                        toggle_hud(&timer_handle, &timer_shared, "timer");
                     }
                 });
             }

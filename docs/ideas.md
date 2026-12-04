@@ -5,5 +5,7 @@ Parked ideas that fall outside the current milestone (guardrail G19). Nothing he
 | Date | Idea | Possible milestone |
 |---|---|---|
 | 2026-11-23 | Define "capture to FeatureFrame" latency precisely for G12 (window centre vs window end), given the 2048-sample STFT (about 43 ms at 48 kHz) and the 8192-sample chroma window (about 170 ms). | Before M2 |
+| 2026-12-03 | The debug HUD starts shown in M1 dev builds (`--hud off` hides it). Before any release it should start hidden, and the default global hotkeys (O, H, Q with Ctrl+Alt+Shift) are still an open decision (§3). | M5 |
+| 2026-12-03 | `--snapshot-dir` pictures (own canvases over a dark stand-in background) cover what Claude needs to look at in M1. The M2 Playwright frame harness may replace them for browser-mode captures. | M2 |
 | 2026-12-01 | After a silence gap, clear the analysis window (or push zeros) before the first new packet, so the first frame after a pause does not mix in the last 43 ms from before it (ADR 003). Only if it shows as a flicker when music resumes. | M2 |
 | 2026-12-01 | Zero-pad the 2048-sample window to a 4096 or 8192 FFT, so the low end of the 64-bin spectrum (below about 200 Hz, where FFT bins are 23 Hz apart) is interpolated more finely and low tones are placed more exactly. It costs about 2 to 4 times the FFT work, which is still small. Only worth it if bar visuals look wrong in the low end. | M6 (spectrum bars visual) |

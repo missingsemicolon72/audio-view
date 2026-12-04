@@ -87,10 +87,10 @@ export class BassGlowModel {
   status(): Readonly<Record<string, number>> {
     return {
       drive: this.drive,
-      envelope: this.envelope,
+      env: this.envelope,
       glow: this.glow,
-      flashesPerS: this.limiter.flashesInWindow(),
-      heldFrames: this.limiter.heldFrames(),
+      flashes: this.limiter.flashesInWindow(),
+      held: this.limiter.heldFrames(),
     };
   }
 }

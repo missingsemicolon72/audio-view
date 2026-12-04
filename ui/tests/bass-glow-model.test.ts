@@ -55,7 +55,7 @@ describe("BassGlowModel", () => {
     for (let i = 0; i < kickTimelineDuration() * 60; i++) {
       model.update(1 / 60, i / 60, timeline.frameAtTime(i / 60));
     }
-    expect(model.status().heldFrames).toBe(0);
+    expect(model.status().held).toBe(0);
   });
 });
 

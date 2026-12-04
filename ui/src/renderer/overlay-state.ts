@@ -3,9 +3,15 @@
 
 /** Event the shell sends whenever click-through changes. */
 export const OVERLAY_STATE_EVENT = "overlay-state";
+/** Event the shell sends whenever the HUD hotkey is pressed (or its self-test timer fires). */
+export const HUD_STATE_EVENT = "hud-state";
 
 export interface OverlayState {
   clickThrough: boolean;
+}
+
+export interface HudState {
+  visible: boolean;
 }
 
 /** What the page draws: the bass visual, the S1 test pattern, or nothing (GPU diagnostic). */
@@ -35,6 +41,10 @@ export interface OverlayStartState extends OverlayState {
   source: SourceKind;
   /** Read back the drawn pixels for the run report (`--pixel-probe`). */
   pixelProbe: boolean;
+  /** Whether the HUD starts shown. */
+  hud: boolean;
+  /** Save pictures of the overlay's own canvases (`--snapshot-dir`). */
+  snapshots: boolean;
   /** The IPC test to run, or null for none. */
   ipcTest: IpcTestConfig | null;
 }

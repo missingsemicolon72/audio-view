@@ -22,7 +22,6 @@ export interface JitterBufferOptions {
   /** If the newest frame old enough to show is older than this, show nothing, ms. */
   staleMs: number;
 }
-
 export const DEFAULT_JITTER_BUFFER: JitterBufferOptions = {
   // 500 ms maximum visual delay (§4.4) + hold, at 60 frames/s, with room to spare.
   capacity: 64,
@@ -43,7 +42,7 @@ export class JitterBuffer implements FeatureSource {
   /** User visual delay (§4.4), ms. */
   delayMs = 0;
 
-  constructor(private readonly options: JitterBufferOptions = DEFAULT_JITTER_BUFFER) {
+  constructor(readonly options: JitterBufferOptions = DEFAULT_JITTER_BUFFER) {
     this.frames = new Array<FeatureFrame | null>(options.capacity).fill(null);
     this.offsetsMs = new Float64Array(options.capacity);
   }
@@ -65,6 +64,15 @@ export class JitterBuffer implements FeatureSource {
       best = Math.min(best, this.offsetsMs[this.index(k)] ?? best);
     }
     return best;
+  }
+
+  /**
+   * How long before `nowMs` the engine captured `frame`, in page time: the delay the picture
+   * has in total (hold-back, visual delay, and where the frame fell among the kept ones).
+   */
+  ageMs(frame: FeatureFrame, nowMs: number): number | null {
+    const offset = this.clockOffsetMs();
+    return offset === null ? null : nowMs - (frame.t * 1000 + offset);
   }
 
   frameAt(nowMs: number): FeatureFrame | null {
