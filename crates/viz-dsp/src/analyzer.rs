@@ -7,6 +7,7 @@ use realfft::num_complex::Complex;
 use realfft::{RealFftPlanner, RealToComplex};
 use viz_features::{BAND_COUNT, BAND_EDGES_HZ, SPECTRUM_BINS};
 
+use crate::agc::Agc;
 use crate::config::{ConfigError, DspConfig};
 use crate::level::{SILENCE_DBFS, normalize_db, to_dbfs};
 
@@ -25,9 +26,16 @@ pub struct Analysis {
     pub silent: bool,
     /// Band levels as the amplitude of an equivalent sine, in dBFS.
     pub band_dbfs: [f32; BAND_COUNT],
-    /// Band levels mapped to 0 to 1 with the display range of [`DspConfig`].
+    /// Band levels relative to each band's own long-term level (AGC, §6.2), 0 to 1: the usual
+    /// level reads [`DspConfig::agc_reference_level`] (0.5), louder reads higher.
     pub bands: [f32; BAND_COUNT],
-    /// Log-spaced bin levels mapped to 0 to 1, lowest frequency first.
+    /// The long-term level each band is judged against, in dBFS. Never below the noise floor.
+    pub band_reference_dbfs: [f32; BAND_COUNT],
+    /// Gain that would bring the whole signal's long-term level to
+    /// [`DspConfig::agc_nominal_dbfs`], in dB. A debug readout; the signal is not changed.
+    pub agc_gain_db: f32,
+    /// Log-spaced bin levels mapped to 0 to 1 over the fixed display range, lowest frequency
+    /// first.
     pub spectrum: [f32; SPECTRUM_BINS],
     /// Index of the newest sample in the window, counted from the first sample pushed.
     pub end_sample: u64,
@@ -41,6 +49,8 @@ impl Analysis {
             silent: true,
             band_dbfs: [SILENCE_DBFS; BAND_COUNT],
             bands: [0.0; BAND_COUNT],
+            band_reference_dbfs: [SILENCE_DBFS; BAND_COUNT],
+            agc_gain_db: 0.0,
             spectrum: [0.0; SPECTRUM_BINS],
             end_sample: 0,
         }
@@ -121,6 +131,7 @@ pub struct Analyzer {
     magnitude_scale: f32,
     band_bins: [BinSpan; BAND_COUNT],
     spectrum_bins: [BinSpan; SPECTRUM_BINS],
+    agc: Agc,
     result: Analysis,
 }
 
@@ -140,6 +151,7 @@ impl Analyzer {
         let ratio = config.spectrum_max_hz / config.spectrum_min_hz;
         let edge = |i: usize| config.spectrum_min_hz * ratio.powf(i as f32 / SPECTRUM_BINS as f32);
         let spectrum_bins = std::array::from_fn(|i| BinSpan::new(edge(i), edge(i + 1), &config));
+        let agc = Agc::new(&config, config.hop_size as f32 / config.sample_rate_hz);
 
         Ok(Self {
             fft_in: fft.make_input_vec(),
@@ -156,6 +168,7 @@ impl Analyzer {
             fft,
             band_bins,
             spectrum_bins,
+            agc,
             result: Analysis::silence(),
             config,
         })
@@ -204,10 +217,15 @@ impl Analyzer {
                 .process_with_scratch(&mut self.fft_in, &mut self.fft_out, &mut self.scratch)
                 .is_ok();
         if !transformed {
+            // Silence is not learned from: the long-term levels stay where they were.
+            let gate = self.agc.silent();
             self.result = Analysis {
                 rms,
                 peak,
                 end_sample,
+                bands: gate.bands,
+                band_reference_dbfs: gate.band_reference_dbfs,
+                agc_gain_db: gate.gain_db,
                 ..Analysis::silence()
             };
             return;
@@ -221,11 +239,10 @@ impl Analyzer {
             self.config.display_ceiling_dbfs,
         );
         let mut band_dbfs = [SILENCE_DBFS; BAND_COUNT];
-        let mut bands = [0.0; BAND_COUNT];
         for (b, span) in self.band_bins.iter().enumerate() {
             band_dbfs[b] = to_dbfs(span.amplitude(&self.magnitude));
-            bands[b] = normalize_db(band_dbfs[b], floor, ceiling);
         }
+        let agc = self.agc.update(&band_dbfs, to_dbfs(rms));
         let mut spectrum = [0.0; SPECTRUM_BINS];
         for (s, span) in self.spectrum_bins.iter().enumerate() {
             spectrum[s] = normalize_db(to_dbfs(span.loudest(&self.magnitude)), floor, ceiling);
@@ -235,7 +252,9 @@ impl Analyzer {
             peak,
             silent: false,
             band_dbfs,
-            bands,
+            bands: agc.bands,
+            band_reference_dbfs: agc.band_reference_dbfs,
+            agc_gain_db: agc.gain_db,
             spectrum,
             end_sample,
         };
@@ -358,14 +377,211 @@ mod tests {
     }
 
     #[test]
-    fn levels_map_to_the_display_range() {
+    fn spectrum_levels_map_to_the_fixed_display_range() {
         let config = DspConfig::default();
-        // A full-scale tone is above the ceiling, so it reads 1.
-        assert_eq!(last(&sine(1_000.0, 1.0, 48_000)).bands[3], 1.0);
-        // A tone 30 dB below the ceiling reads halfway up the 60 dB range.
+        let peak = |a: &Analysis| a.spectrum.iter().fold(0.0f32, |m, &v| m.max(v));
+        // A full-scale tone is above the ceiling, so its bin reads 1.
+        assert_eq!(peak(&last(&sine(1_000.0, 1.0, 48_000))), 1.0);
+        // A tone 30 dB below the ceiling reads halfway up the 60 dB range, give or take the
+        // up to 1.4 dB a tone between two FFT bins loses.
         let amplitude = 10f32.powf((config.display_ceiling_dbfs - 30.0) / 20.0);
-        let a = last(&sine(1_000.0, amplitude, 48_000));
-        assert!((a.bands[3] - 0.5).abs() < 0.02, "{}", a.bands[3]);
+        let half = peak(&last(&sine(1_000.0, amplitude, 48_000)));
+        assert!((half - 0.5).abs() < 0.04, "{half}");
+    }
+
+    /// Window length and hop of the default analysis: frame `k` covers samples
+    /// `512 k .. 512 k + 2048`.
+    const WINDOW: usize = 2048;
+    const HOP: usize = 512;
+
+    /// The first frame whose window starts at or after `sample`.
+    fn first_frame_from(sample: usize) -> usize {
+        sample.div_ceil(HOP)
+    }
+
+    /// The last frame whose window ends before `sample`.
+    fn last_frame_before(sample: usize) -> usize {
+        (sample - WINDOW) / HOP
+    }
+
+    /// A 60 Hz "kick" every half second, each decaying with a 60 ms time constant, over a steady
+    /// 220 Hz bed a fifth of its peak, so the signal never drops below the noise gate and the
+    /// loud and quiet versions can be compared. `amplitude` is the kick's peak.
+    fn kicks_over_a_bed(amplitude: f32, seconds: usize) -> Vec<f32> {
+        let rate = SR as usize;
+        (0..seconds * rate)
+            .map(|i| {
+                let since_beat = (i % (rate / 2)) as f32 / SR;
+                let envelope = (-since_beat / 0.06).exp();
+                let kick = envelope * (std::f32::consts::TAU * 60.0 * i as f32 / SR).sin();
+                let bed = 0.2 * (std::f32::consts::TAU * 220.0 * i as f32 / SR).sin();
+                amplitude * (kick + bed)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_steady_tone_reads_as_typical_at_any_volume() {
+        let config = DspConfig::default();
+        // Loud (-6 dBFS) used to pin at 1; quiet (-46 dBFS) used to sit near the bottom.
+        for amplitude in [0.5, 0.05, 0.005] {
+            let a = last(&sine(1_000.0, amplitude, 15 * 48_000));
+            assert!(
+                (a.bands[3] - config.agc_reference_level).abs() < 0.02,
+                "amplitude {amplitude} read {}",
+                a.bands[3]
+            );
+        }
+    }
+
+    #[test]
+    fn loud_and_quiet_versions_of_the_same_music_read_alike() {
+        // 20 dB apart, both far above the noise floor and never gated.
+        let loud = frames(&kicks_over_a_bed(0.5, 20));
+        let quiet = frames(&kicks_over_a_bed(0.05, 20));
+        assert_eq!(loud.len(), quiet.len());
+        let end = last_frame_before(20 * SR as usize);
+        let seconds = end - 3 * 93..=end;
+        // Only bands whose long-term level sits well above the noise floor are compared. Below
+        // the floor the AGC deliberately does not amplify, so a loud and a quiet version of a
+        // band that is nearly empty read differently, by design.
+        let floor = DspConfig::default().agc_min_reference_dbfs;
+        let mut worst = 0.0f32;
+        let mut compared = 0;
+        for b in 0..BAND_COUNT {
+            if quiet[end].band_reference_dbfs[b] < floor + 10.0 {
+                continue;
+            }
+            compared += 1;
+            for (l, q) in loud[seconds.clone()].iter().zip(&quiet[seconds.clone()]) {
+                worst = worst.max((l.bands[b] - q.bands[b]).abs());
+            }
+        }
+        assert!(
+            compared >= 3,
+            "only {compared} bands were well above the floor"
+        );
+        assert!(worst < 0.02, "bands differ by {worst}");
+        // And the kicks still stand out: the bass bands swing, they are not flattened.
+        let swing = |b: usize| {
+            let values: Vec<f32> = loud[seconds.clone()].iter().map(|a| a.bands[b]).collect();
+            values.iter().fold(0.0f32, |m, &v| m.max(v))
+                - values.iter().fold(1.0f32, |m, &v| m.min(v))
+        };
+        let bass_swing = swing(0).max(swing(1));
+        assert!(
+            bass_swing > 0.3,
+            "kicks only swing the bass by {bass_swing}"
+        );
+    }
+
+    #[test]
+    fn a_drop_reads_bigger_than_the_build_up_before_it() {
+        // 20 s at -34 dBFS, then 12 dB louder.
+        let (build_end, drop_end) = (20 * SR as usize, 23 * SR as usize);
+        let mut signal = sine(1_000.0, 0.02, build_end);
+        signal.extend(sine(1_000.0, 0.08, drop_end - build_end));
+        let out = frames(&signal);
+        let build = out[last_frame_before(build_end)].bands[3];
+        let first_second = out[first_frame_from(build_end + SR as usize)].bands[3];
+        let third_second = out[last_frame_before(drop_end)].bands[3];
+        assert!((build - 0.5).abs() < 0.02, "build reads {build}");
+        assert!(
+            first_second > build + 0.25,
+            "drop reads {first_second} against {build}"
+        );
+        assert!(
+            third_second < first_second,
+            "the AGC adapts: {third_second} after {first_second}"
+        );
+        assert!(
+            third_second > build,
+            "but slowly: still above the build after 3 s"
+        );
+    }
+
+    #[test]
+    fn a_quiet_part_reads_quiet_and_only_slowly_comes_back_up() {
+        // 30 s loud, then 60 s that is 12 dB quieter.
+        let (loud_end, total) = (30 * SR as usize, 90 * SR as usize);
+        let mut signal = sine(1_000.0, 0.2, loud_end);
+        signal.extend(sine(1_000.0, 0.05, total - loud_end));
+        let out = frames(&signal);
+        let two_seconds_in = out[first_frame_from(loud_end + 2 * SR as usize)].bands[3];
+        let end = out[last_frame_before(total)].bands[3];
+        assert!(
+            two_seconds_in < 0.1,
+            "2 s into the quiet part it reads {two_seconds_in}"
+        );
+        assert!(end > two_seconds_in + 0.2, "it recovers: {end} after 60 s");
+        assert!(
+            end < 0.5,
+            "but has not got all the way back after 60 s: {end}"
+        );
+    }
+
+    #[test]
+    fn silence_is_not_learned_from_and_stays_silent() {
+        let (music_end, silence_end) = (15 * SR as usize, 25 * SR as usize);
+        let mut signal = sine(1_000.0, 0.1, music_end);
+        signal.extend(vec![0.0; silence_end - music_end]);
+        signal.extend(sine(1_000.0, 0.1, 2 * SR as usize));
+        let out = frames(&signal);
+        let reference = out[last_frame_before(music_end)].band_reference_dbfs[3];
+        // Frames whose windows lie wholly in the silence.
+        let during = &out[first_frame_from(music_end)..=last_frame_before(silence_end)];
+        assert!(
+            during
+                .iter()
+                .all(|a| a.silent && a.bands == [0.0; BAND_COUNT])
+        );
+        // The long-term level did not drift while nothing played (the 0.05 dB allows for the
+        // few frames before the window was fully silent)...
+        assert!(
+            during
+                .iter()
+                .all(|a| (a.band_reference_dbfs[3] - reference).abs() < 0.05)
+        );
+        let first = during.first().unwrap().band_reference_dbfs[3];
+        assert!(during.iter().all(|a| a.band_reference_dbfs[3] == first));
+        // ...so the music that comes back reads as typical at once.
+        let resumed = out.last().unwrap().bands[3];
+        assert!((resumed - 0.5).abs() < 0.03, "resumed at {resumed}");
+        assert!(out.iter().all(|a| a.bands.iter().all(|b| b.is_finite())));
+    }
+
+    #[test]
+    fn noise_below_the_floor_is_not_amplified() {
+        // A loud tone keeps the whole signal above the gate; a 100 Hz tone at -75 dBFS is
+        // 15 dB under the -60 dBFS floor and must not be brought up to "typical".
+        let loud = sine(1_000.0, 0.1, 20 * 48_000);
+        let weak = sine(100.0, 10f32.powf(-75.0 / 20.0), 20 * 48_000);
+        let mixed: Vec<f32> = loud.iter().zip(&weak).map(|(a, b)| a + b).collect();
+        let a = last(&mixed);
+        assert!(!a.silent);
+        assert!(
+            (a.bands[3] - 0.5).abs() < 0.02,
+            "loud band reads {}",
+            a.bands[3]
+        );
+        assert_eq!(a.bands[1], 0.0, "the weak bass band reads {}", a.bands[1]);
+        assert_eq!(
+            a.band_reference_dbfs[1],
+            DspConfig::default().agc_min_reference_dbfs
+        );
+    }
+
+    #[test]
+    fn the_gain_readout_brings_the_long_term_level_to_nominal() {
+        let config = DspConfig::default();
+        // Amplitude 0.1 has an RMS of -23.0 dBFS.
+        let a = last(&sine(1_000.0, 0.1, 15 * 48_000));
+        let rms_dbfs = 20.0 * a.rms.log10();
+        assert!(
+            (a.agc_gain_db - (config.agc_nominal_dbfs - rms_dbfs)).abs() < 0.3,
+            "gain {} for {rms_dbfs} dBFS",
+            a.agc_gain_db
+        );
     }
 
     #[test]

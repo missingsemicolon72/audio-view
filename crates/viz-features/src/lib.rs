@@ -53,7 +53,8 @@ pub struct FeatureFrame {
     /// Frame counter, from 0.
     pub seq: u64,
     pub level: Level,
-    /// Energy per band, normalized 0 to 1; band edges in [`BAND_EDGES_HZ`].
+    /// Energy per band relative to that band's own long-term level (AGC, §6.2), 0 to 1: 0.5 is
+    /// the usual level, louder reads higher, and silence is 0. Band edges in [`BAND_EDGES_HZ`].
     #[ts(type = "Array<number>")]
     pub bands: [f32; BAND_COUNT],
     /// Log-spaced magnitudes, normalized 0 to 1, lowest frequency first.

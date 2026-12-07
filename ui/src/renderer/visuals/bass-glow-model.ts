@@ -5,21 +5,23 @@ import { defaults, type ParamSpec } from "../visual";
 
 /** Tunables of the bass glow (G10); see docs/tuning-log.md. */
 export const BASS_GLOW_PARAMS = [
+  // Bands are relative to their own long-term level since M2 (AGC): 0.5 is typical, so a
+  // steady bass is dark and only louder-than-usual bass lights the glow.
   {
     key: "bassFloor",
     label: "Bass floor",
-    unit: "band level 0-1",
+    unit: "relative band level 0-1 (0.5 = typical)",
     min: 0,
     max: 1,
-    default: 0.15,
+    default: 0.5,
   },
   {
     key: "bassCeiling",
     label: "Bass ceiling",
-    unit: "band level 0-1",
+    unit: "relative band level 0-1 (0.5 = typical)",
     min: 0,
     max: 1,
-    default: 0.75,
+    default: 0.9,
   },
   { key: "attackMs", label: "Attack", unit: "ms", min: 0, max: 200, default: 15 },
   { key: "releaseMs", label: "Release", unit: "ms", min: 10, max: 2000, default: 180 },
