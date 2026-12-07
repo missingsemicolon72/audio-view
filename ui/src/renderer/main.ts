@@ -7,13 +7,14 @@ import { startFeatureStream, type FeatureStream } from "./feature-stream";
 import { FrameStats } from "./frame-stats";
 import { createGlContext, fitCanvas } from "./gl";
 import { createHud } from "./hud";
-import { delayLine, levelLine, truncate } from "./hud-model";
+import { calibrationLine, delayLine, levelLine, truncate } from "./hud-model";
 import type { IpcSummary } from "./ipc-stats";
 import { startIpcTest, type IpcTestRun } from "./ipc-test";
 import {
   DELAY_STATE_EVENT,
   HUD_STATE_EVENT,
   OVERLAY_STATE_EVENT,
+  type CalibrationInfo,
   type DelayState,
   type HudState,
   type IpcTestConfig,
@@ -112,6 +113,7 @@ async function start(): Promise<void> {
   let probe: PixelProbe | null = null;
   let snapshotPlan: SnapshotPlan | null = null;
   let ipcConfig: IpcTestConfig | null = null;
+  let calibration: CalibrationInfo | null = null;
   if (inTauri) {
     const initial = await invoke<OverlayStartState>("get_overlay_state");
     clickThrough = initial.clickThrough;
@@ -122,6 +124,7 @@ async function start(): Promise<void> {
     probe = initial.pixelProbe ? new PixelProbe() : null;
     snapshotPlan = initial.snapshots ? new SnapshotPlan() : null;
     ipcConfig = initial.ipcTest;
+    calibration = initial.calibration;
     hud.setVisible(initial.hud);
     setVisualDelay(initial.visualDelayMs);
     await listen<OverlayState>(OVERLAY_STATE_EVENT, (event) => {
@@ -256,6 +259,7 @@ async function start(): Promise<void> {
       ...(slowLines.source === null ? [] : [slowLines.source]),
       levelLine(shown),
       delayLine(delay),
+      ...(calibration === null ? [] : [calibrationLine(calibration)]),
       statusLine(visual),
       ...(probe === null ? [] : [`pixel probe: ${probe.samples.length} samples`]),
       ...(ipcRun === null

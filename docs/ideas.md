@@ -5,6 +5,7 @@ Parked ideas that fall outside the current milestone (guardrail G19). Nothing he
 | Date | Idea | Possible milestone |
 |---|---|---|
 | 2026-11-23 | Define "capture to FeatureFrame" latency precisely for G12 (window centre vs window end), given the 2048-sample STFT (about 43 ms at 48 kHz) and the 8192-sample chroma window (about 170 ms). | Before M2 |
+| 2026-12-07 | Turn `--calibrate` into a "Calibrate" button in the control window that plays the click track for a few seconds and saves the chosen delay per output device, so the visual delay is set once for the earphones and once for the speakers. | M5 |
 | 2026-12-04 | Add `eslint-plugin-react-hooks` once the control window has more than one hook-using component, and consider `npm audit fix` for the dev-only `cross-spawn` finding as its own small change. | M5 |
 | 2026-12-03 | The debug HUD starts shown in M1 dev builds (`--hud off` hides it). Before any release it should start hidden, and the default global hotkeys (O, H, Q with Ctrl+Alt+Shift) are still an open decision (§3). | M5 |
 | 2026-12-03 | `--snapshot-dir` pictures (own canvases over a dark stand-in background) cover what Claude needs to look at in M1. The M2 Playwright frame harness may replace them for browser-mode captures. | M2 |

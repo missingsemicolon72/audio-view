@@ -8,7 +8,12 @@ use std::path::PathBuf;
 use std::str::FromStr;
 use std::time::Duration;
 
+use viz_capture::{ClickConfig, MAX_CLICK_AMPLITUDE};
+
 use crate::control::VISUAL_DELAY_RANGE_MS;
+
+/// Allowed `--click-amplitude`: quiet enough to be safe, loud enough to measure.
+const CLICK_AMPLITUDE_RANGE: std::ops::RangeInclusive<f32> = 0.005..=MAX_CLICK_AMPLITUDE;
 
 /// Auto-exit delay used when `--auto-exit-seconds` is not given (G17). Seconds.
 pub const DEFAULT_AUTO_EXIT_SECONDS: u64 = 30;
@@ -42,6 +47,11 @@ Usage: audioview [options]
   --visual-delay-ms <n>        Initial visual delay, 0 to 500 ms (default 0)
   --delay-self-test            Self-test: the control window moves its own slider through
                                250, 500 and 0 ms, 4 s each (needs the control window)
+  --calibrate                  AUDIBLE: play a low thump once a second on the default output
+                               while the overlay glows on it, to set the visual delay by ear
+                               and eye (needs the live source and the control window)
+  --click-amplitude <a>        With --calibrate: peak level of the thump, linear, 0.005 to
+                               0.2 (default 0.08, about -22 dBFS)
   --help                       Show this help
 
 GPU diagnostics (spike S1):
@@ -147,7 +157,7 @@ pub const IPC_FLOATS_RANGE: std::ops::RangeInclusive<u32> = 1..=10_000;
 pub const IPC_REPORT_MARGIN_SECONDS: u64 = 8;
 
 /// Parsed command line.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Args {
     /// How long the app runs before it quits by itself.
     pub auto_exit: Duration,
@@ -181,6 +191,10 @@ pub struct Args {
     pub visual_delay_ms: u32,
     /// Self-test: the control window sweeps its own slider.
     pub delay_self_test: bool,
+    /// Play the calibration click track (audible).
+    pub calibrate: bool,
+    /// Peak amplitude of the click track, linear.
+    pub click_amplitude: f32,
     /// Canvas buffer size as a percentage of device pixels.
     pub render_scale_percent: u32,
     /// The S3 IPC test to run, if any.
@@ -206,6 +220,8 @@ impl Default for Args {
             control: true,
             visual_delay_ms: 0,
             delay_self_test: false,
+            calibrate: false,
+            click_amplitude: ClickConfig::default().amplitude,
             render_scale_percent: 100,
             ipc_test: None,
         }
@@ -296,6 +312,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Args, ArgsError>
         floats: IPC_DEFAULT_FLOATS,
     };
     let mut ipc_tuned = false;
+    let mut click_tuned = false;
     let mut rest = args.into_iter();
     while let Some(flag) = rest.next() {
         match flag.as_str() {
@@ -379,6 +396,19 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Args, ArgsError>
                 out.visual_delay_ms = in_range(&flag, rest.next(), VISUAL_DELAY_RANGE_MS)?;
             }
             "--delay-self-test" => out.delay_self_test = true,
+            "--calibrate" => out.calibrate = true,
+            "--click-amplitude" => {
+                let a: f32 = number(&flag, rest.next())?;
+                if !CLICK_AMPLITUDE_RANGE.contains(&a) {
+                    return Err(invalid(format!(
+                        "{flag} must be between {} and {}",
+                        CLICK_AMPLITUDE_RANGE.start(),
+                        CLICK_AMPLITUDE_RANGE.end()
+                    )));
+                }
+                out.click_amplitude = a;
+                click_tuned = true;
+            }
             "--render-scale-percent" => {
                 let n: u32 = number(&flag, rest.next())?;
                 if !RENDER_SCALE_PERCENT_RANGE.contains(&n) {
@@ -420,6 +450,22 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Args, ArgsError>
         return Err(invalid(
             "--delay-self-test needs the control window (--control on)",
         ));
+    }
+    if click_tuned && !out.calibrate {
+        return Err(invalid("--click-amplitude needs --calibrate"));
+    }
+    if out.calibrate {
+        if !out.control {
+            return Err(invalid(
+                "--calibrate needs the control window (--control on)",
+            ));
+        }
+        if out.source != FrameSource::Live {
+            return Err(invalid("--calibrate needs the live source (--source live)"));
+        }
+        if ipc_mode.is_some() {
+            return Err(invalid("--calibrate cannot run together with --ipc-test"));
+        }
     }
     match ipc_mode {
         Some(mode) => {
@@ -626,6 +672,31 @@ mod tests {
         assert!(message(&["--delay-self-test", "--control", "off"]).contains("needs the control"));
         assert!(message(&["--visual-delay-ms", "501"]).contains("between 0 and 500"));
         assert!(message(&["--control", "maybe"]).contains("on or off"));
+    }
+
+    #[test]
+    fn parses_the_calibration_options() {
+        let defaults = parse_strs(&[]).unwrap();
+        assert!(!defaults.calibrate, "no sound unless asked for");
+        assert_eq!(defaults.click_amplitude, 0.08);
+        let args = parse_strs(&["--calibrate", "--click-amplitude", "0.05"]).unwrap();
+        assert!(args.calibrate);
+        assert_eq!(args.click_amplitude, 0.05);
+        assert!(message(&["--click-amplitude", "0.05"]).contains("needs --calibrate"));
+        assert!(message(&["--calibrate", "--click-amplitude", "0.5"]).contains("between"));
+        assert!(message(&["--calibrate", "--click-amplitude", "0"]).contains("between"));
+        assert!(message(&["--calibrate", "--control", "off"]).contains("control window"));
+        assert!(message(&["--calibrate", "--source", "timeline"]).contains("live source"));
+        assert!(
+            message(&[
+                "--calibrate",
+                "--ipc-test",
+                "json",
+                "--auto-exit-seconds",
+                "90"
+            ])
+            .contains("--ipc-test")
+        );
     }
 
     #[test]

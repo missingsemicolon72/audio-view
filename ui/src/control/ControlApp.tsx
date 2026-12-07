@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
+import { CalibrationHint } from "./CalibrationHint";
 import { DelayControl } from "./DelayControl";
 import { SELF_TEST_INTERVAL_MS, SELF_TEST_VALUES, snapDelay, type DelayRange } from "./delay-model";
 import { sweepSlider } from "./self-test";
@@ -42,6 +43,7 @@ export function ControlApp() {
   return (
     <main>
       <h1>AudioView controls</h1>
+      {state?.calibration == null ? null : <CalibrationHint periodS={state.calibration.periodS} />}
       {state === null ? null : (
         <DelayControl
           value={delay}

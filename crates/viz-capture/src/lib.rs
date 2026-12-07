@@ -10,11 +10,15 @@
 //! - [`packet_ring`] carries mono packets and their arrival times from the capture thread to
 //!   the analysis thread, lock-free.
 //! - [`LevelMeter`] turns packets into RMS and peak levels.
+//! - [`play_click_track`] plays the (audible) calibration click track for lining up the visual
+//!   delay by ear.
 
+mod click;
 mod ring;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+pub use click::{ClickConfig, ClickTrack, MAX_AMPLITUDE as MAX_CLICK_AMPLITUDE, play_click_track};
 pub use ring::{PacketReader, PacketWriter, packet_ring};
 use wasapi::{
     AudioCaptureClient, AudioClient, DeviceEnumerator, DeviceEventCallbacks,
@@ -75,6 +79,8 @@ pub enum CaptureError {
     ProcessLoopbackUnsupported(u32),
     #[error("could not initialise COM on the capture thread (HRESULT {0:#010x})")]
     Com(i32),
+    #[error("click track: {0}")]
+    ClickConfig(&'static str),
     #[error(transparent)]
     Wasapi(#[from] WasapiError),
 }

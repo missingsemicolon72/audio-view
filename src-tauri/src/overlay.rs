@@ -20,6 +20,7 @@ use tauri::{
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 use crate::args::Args;
+use crate::calibrate::ClickPlayer;
 use crate::control;
 use crate::features::FeatureStream;
 use crate::ipc_test;
@@ -65,6 +66,8 @@ struct Shared {
     delay_events: Mutex<Vec<Value>>,
     /// How many times the control page asked for its state: shows that it loaded.
     control_requests: AtomicU32,
+    /// The calibration click track (`--calibrate`), while it plays. Audible.
+    click: Mutex<Option<ClickPlayer>>,
 }
 
 impl Shared {
@@ -77,6 +80,7 @@ impl Shared {
             visual_delay_ms: AtomicU32::new(visual_delay_ms),
             delay_events: Mutex::new(Vec::new()),
             control_requests: AtomicU32::new(0),
+            click: Mutex::new(None),
             page_stats: Mutex::new(None),
             environment: Mutex::new(Value::Null),
             events: Mutex::new(Vec::new()),
@@ -94,6 +98,14 @@ impl Shared {
 /// A poisoned lock only means another thread panicked; the data is still fine to read.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What the pages are told about the calibration click track: null when it is not playing.
+fn calibration_json(shared: &Shared) -> Value {
+    lock(&shared.click).as_ref().map_or(
+        Value::Null,
+        |player| json!({ "periodS": player.period_s(), "amplitude": player.amplitude() }),
+    )
 }
 
 /// Called by the page every few seconds with its frame-timing summary.
@@ -116,6 +128,7 @@ fn get_overlay_state(shared: tauri::State<'_, Arc<Shared>>, args: tauri::State<'
         "pixelProbe": args.pixel_probe,
         "hud": shared.hud_visible.load(Ordering::SeqCst),
         "visualDelayMs": shared.visual_delay_ms.load(Ordering::SeqCst),
+        "calibration": calibration_json(&shared),
         "snapshots": args.snapshot_dir.is_some(),
         "ipcTest": args.ipc_test.map(|t| json!({
             "mode": t.mode.as_str(),
@@ -166,6 +179,7 @@ fn get_control_state(shared: tauri::State<'_, Arc<Shared>>, args: tauri::State<'
         "maxVisualDelayMs": control::VISUAL_DELAY_RANGE_MS.end(),
         "visualDelayStepMs": control::VISUAL_DELAY_STEP_MS,
         "delaySelfTest": args.delay_self_test,
+        "calibration": calibration_json(&shared),
     })
 }
 
@@ -338,6 +352,7 @@ fn write_report(args: &Args, shared: &Shared) {
         "delay_events": lock(&shared.delay_events).clone(),
         "visual_delay_ms_at_exit": shared.visual_delay_ms.load(Ordering::SeqCst),
         "control_state_requests": shared.control_requests.load(Ordering::SeqCst),
+        "calibration": lock(&shared.click).as_ref().map(ClickPlayer::report),
         "environment": lock(&shared.environment).clone(),
         "click_through_events": lock(&shared.events).clone(),
         "click_through_at_exit": shared.click_through.load(Ordering::SeqCst),
@@ -453,6 +468,10 @@ pub fn run(args: Args) -> Result<(), Box<dyn Error>> {
             if args.control {
                 control::create_window(&handle)?;
             }
+            // AUDIBLE: only with --calibrate, and the owner is warned one message ahead.
+            if args.calibrate {
+                *lock(&shared.click) = Some(ClickPlayer::start(args.click_amplitude)?);
+            }
 
             let hotkeys = [
                 ("toggle_click_through", toggle_key),
@@ -529,6 +548,9 @@ pub fn run(args: Args) -> Result<(), Box<dyn Error>> {
         if let RunEvent::Exit = event {
             write_report(&args, &exit_shared);
             exit_shared.features.stop();
+            if let Some(mut player) = lock(&exit_shared.click).take() {
+                player.stop();
+            }
         }
     });
     Ok(())

@@ -2,6 +2,7 @@
 //! from the audio engine (system mix) to it, and opens a control window.
 
 mod args;
+mod calibrate;
 mod control;
 mod features;
 mod ipc_test;

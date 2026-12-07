@@ -4,6 +4,7 @@ import { JitterBuffer } from "../src/renderer/feature-source";
 import { drawHud, type PlotContext } from "../src/renderer/hud";
 import {
   barRects,
+  calibrationLine,
   delayLine,
   formatDbfs,
   hudLayout,
@@ -98,6 +99,12 @@ describe("hud text", () => {
     );
     expect(delayLine({ visualMs: 0, holdMs: 15, ageMs: null })).toContain("frame age - ms");
     expect(delayLine({ visualMs: null, holdMs: null, ageMs: null })).toContain("timeline");
+  });
+
+  it("says clearly when the audible calibration is on", () => {
+    expect(calibrationLine({ periodS: 1, amplitude: 0.08 })).toBe(
+      "CALIBRATING: thump every 1 s (peak 0.08)",
+    );
   });
 
   it("cuts long lines with an ellipsis", () => {

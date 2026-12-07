@@ -14,10 +14,10 @@ Direct dependencies of `src-tauri` (the app shell). Add a row here in the same c
 | tauri | 2.12.7 | Apache-2.0 OR MIT | App shell: windows, IPC, webview | Locked decision (§3) | 2026-11-25, cargo-deny 0.22.0 |
 | tauri-build | 2.7.6 | Apache-2.0 OR MIT | Build script (manifest, icon, ACL schemas) | Required by tauri | 2026-11-25, cargo-deny 0.22.0 |
 | tauri-plugin-global-shortcut | 2.4.1 | Apache-2.0 OR MIT | Escape hotkeys for the overlay (G16) | Official Tauri plugin | 2026-11-25, cargo-deny 0.22.0 |
-| serde_json | 1.0.154 | MIT OR Apache-2.0 | JSON for the spike run report and IPC values | Standard | 2026-11-25, cargo-deny 0.22.0 |
+| serde_json | 1.0.157 | MIT OR Apache-2.0 | JSON for the run report, IPC values and FeatureFrames | Standard. Raised from 1.0.154 on 2026-12-07 for RUSTSEC-2026-0649 and -0650 (`RawValue` from a `Map`, stack overflow on deeply nested untrusted input); we use neither, but `cargo deny` failed on them | 2026-12-07, cargo-deny 0.22.0 |
 | serde (viz-features) | 1.0.229 | MIT OR Apache-2.0 | Serializing FeatureFrame to JSON (ADR 002) | Standard | 2026-11-30, cargo-deny 0.22.0 |
 | ts-rs (viz-features) | 12.0.1 | MIT | Generates the TypeScript types in `ui/src/shared` (§14) | Named in §4.3 | 2026-11-30, cargo-deny 0.22.0 |
-| serde_json (viz-features, dev only) | 1.0.154 | MIT OR Apache-2.0 | Frame-format tests | Standard | 2026-11-30, cargo-deny 0.22.0 |
+| serde_json (viz-features, dev only) | 1.0.157 (same locked version) | MIT OR Apache-2.0 | Frame-format tests | Standard | 2026-12-07, cargo-deny 0.22.0 |
 | realfft (viz-dsp) | 3.5.1 | MIT | Real-input FFT for the STFT (§6.1) | Named in §6.1; wraps rustfft (MIT OR Apache-2.0) | 2026-12-01, cargo-deny 0.22.0 |
 | thiserror (viz-dsp) | 2.0.21 | MIT OR Apache-2.0 | `ConfigError` | §14 convention | 2026-12-01, cargo-deny 0.22.0 |
 | criterion (viz-dsp, dev only, no default features) | 0.8.2 | Apache-2.0 OR MIT | Hot-path benchmark (§14) | Named in §14 | 2026-12-01, cargo-deny 0.22.0 |

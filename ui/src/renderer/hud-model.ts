@@ -121,6 +121,11 @@ export interface HudDelay {
   ageMs: number | null;
 }
 
+/** The HUD line shown while the audible calibration click track plays. */
+export function calibrationLine(info: { periodS: number; amplitude: number }): string {
+  return `CALIBRATING: thump every ${info.periodS} s (peak ${info.amplitude.toFixed(2)})`;
+}
+
 export function delayLine(delay: HudDelay): string {
   if (delay.visualMs === null) return "delay: n/a (timeline source)";
   const hold = delay.holdMs === null ? "?" : delay.holdMs.toFixed(0);

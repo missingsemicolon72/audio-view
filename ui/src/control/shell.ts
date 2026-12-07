@@ -7,6 +7,8 @@ export interface ControlState {
   visualDelayStepMs: number;
   /** `--delay-self-test`: the page moves its own slider. */
   delaySelfTest: boolean;
+  /** Set while the audible calibration click track plays (`--calibrate`), otherwise null. */
+  calibration: { periodS: number; amplitude: number } | null;
 }
 
 /** False when the page is opened in a plain browser instead of the AudioView shell. */

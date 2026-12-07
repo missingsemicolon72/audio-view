@@ -39,6 +39,14 @@ export interface IpcTestConfig {
   floats: number;
 }
 
+/** The calibration click track (`--calibrate`), as the shell reports it while it plays. */
+export interface CalibrationInfo {
+  /** Seconds between thumps. */
+  periodS: number;
+  /** Peak level of a thump, linear 0 to 1. */
+  amplitude: number;
+}
+
 /** What the `get_overlay_state` command returns at startup. */
 export interface OverlayStartState extends OverlayState {
   /** Milliseconds left until the shell exits by itself (G17). */
@@ -53,6 +61,8 @@ export interface OverlayStartState extends OverlayState {
   hud: boolean;
   /** The visual delay at startup, ms. */
   visualDelayMs: number;
+  /** Set while the click track plays (audible calibration mode), otherwise null. */
+  calibration: CalibrationInfo | null;
   /** Save pictures of the overlay's own canvases (`--snapshot-dir`). */
   snapshots: boolean;
   /** The IPC test to run, or null for none. */

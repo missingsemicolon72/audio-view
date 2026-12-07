@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { CalibrationHint } from "../src/control/CalibrationHint";
 import { DelayControl } from "../src/control/DelayControl";
 import {
   describeDelay,
@@ -77,6 +78,16 @@ describe("DelayControl", () => {
 
   it("uses no inline styles, which the page's CSP would block", () => {
     expect(html(50)).not.toContain("style=");
+  });
+});
+
+describe("CalibrationHint", () => {
+  it("tells the user what to do and how often the thump plays", () => {
+    const markup = renderToStaticMarkup(<CalibrationHint periodS={1} />);
+    expect(markup).toContain("Calibration is on");
+    expect(markup).toContain("every 1 s");
+    expect(markup).toContain("raise the delay");
+    expect(markup).not.toContain("style=");
   });
 });
 
