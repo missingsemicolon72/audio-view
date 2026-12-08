@@ -10,6 +10,7 @@ use viz_features::{BAND_COUNT, BAND_EDGES_HZ, SPECTRUM_BINS};
 use crate::agc::Agc;
 use crate::config::{ConfigError, DspConfig};
 use crate::level::{SILENCE_DBFS, normalize_db, to_dbfs};
+use crate::onset::{Onset, OnsetOutput, Onsets};
 
 /// Equivalent noise bandwidth of the Hann window, in bins. Summed bin power divided by it gives
 /// a sine back its true amplitude, wherever the sine falls between bins.
@@ -34,6 +35,11 @@ pub struct Analysis {
     /// Gain that would bring the whole signal's long-term level to
     /// [`DspConfig::agc_nominal_dbfs`], in dB. A debug readout; the signal is not changed.
     pub agc_gain_db: f32,
+    /// Strength of the onset in each band on this frame, 0 to 1; 0 where there was none (§6.3).
+    pub band_onset: [f32; BAND_COUNT],
+    /// Kick, snare and hat events on this frame, and the strongest onset's strength. They are
+    /// true for one analysis frame only; whoever thins the frames out must keep them.
+    pub onset: Onset,
     /// Log-spaced bin levels mapped to 0 to 1 over the fixed display range, lowest frequency
     /// first.
     pub spectrum: [f32; SPECTRUM_BINS],
@@ -51,6 +57,8 @@ impl Analysis {
             bands: [0.0; BAND_COUNT],
             band_reference_dbfs: [SILENCE_DBFS; BAND_COUNT],
             agc_gain_db: 0.0,
+            band_onset: [0.0; BAND_COUNT],
+            onset: Onset::default(),
             spectrum: [0.0; SPECTRUM_BINS],
             end_sample: 0,
         }
@@ -132,6 +140,12 @@ pub struct Analyzer {
     band_bins: [BinSpan; BAND_COUNT],
     spectrum_bins: [BinSpan; SPECTRUM_BINS],
     agc: Agc,
+    onsets: Onsets,
+    /// Log-compressed amplitude of each band in the previous frame (0 for silence), for the
+    /// flux.
+    previous_band_log: [f32; BAND_COUNT],
+    /// There is a previous frame (or silence) to take the flux against.
+    has_previous: bool,
     result: Analysis,
 }
 
@@ -151,7 +165,9 @@ impl Analyzer {
         let ratio = config.spectrum_max_hz / config.spectrum_min_hz;
         let edge = |i: usize| config.spectrum_min_hz * ratio.powf(i as f32 / SPECTRUM_BINS as f32);
         let spectrum_bins = std::array::from_fn(|i| BinSpan::new(edge(i), edge(i + 1), &config));
-        let agc = Agc::new(&config, config.hop_size as f32 / config.sample_rate_hz);
+        let frame_period_s = config.hop_size as f32 / config.sample_rate_hz;
+        let agc = Agc::new(&config, frame_period_s);
+        let onsets = Onsets::new(&config, frame_period_s);
 
         Ok(Self {
             fft_in: fft.make_input_vec(),
@@ -169,6 +185,9 @@ impl Analyzer {
             band_bins,
             spectrum_bins,
             agc,
+            onsets,
+            previous_band_log: [0.0; BAND_COUNT],
+            has_previous: false,
             result: Analysis::silence(),
             config,
         })
@@ -217,8 +236,13 @@ impl Analyzer {
                 .process_with_scratch(&mut self.fft_in, &mut self.fft_out, &mut self.scratch)
                 .is_ok();
         if !transformed {
-            // Silence is not learned from: the long-term levels stay where they were.
+            // Silence is not learned from: the long-term levels stay where they were. The
+            // next sound is compared with silence, so a kick right after a pause still shows.
             let gate = self.agc.silent();
+            let quiet = self.onsets.silent();
+            if self.has_previous {
+                self.previous_band_log = [0.0; BAND_COUNT];
+            }
             self.result = Analysis {
                 rms,
                 peak,
@@ -226,6 +250,8 @@ impl Analyzer {
                 bands: gate.bands,
                 band_reference_dbfs: gate.band_reference_dbfs,
                 agc_gain_db: gate.gain_db,
+                band_onset: quiet.band_strength,
+                onset: quiet.onset,
                 ..Analysis::silence()
             };
             return;
@@ -239,10 +265,20 @@ impl Analyzer {
             self.config.display_ceiling_dbfs,
         );
         let mut band_dbfs = [SILENCE_DBFS; BAND_COUNT];
+        let mut band_amplitude = [0.0; BAND_COUNT];
         for (b, span) in self.band_bins.iter().enumerate() {
-            band_dbfs[b] = to_dbfs(span.amplitude(&self.magnitude));
+            band_amplitude[b] = span.amplitude(&self.magnitude);
+            band_dbfs[b] = to_dbfs(band_amplitude[b]);
         }
         let agc = self.agc.update(&band_dbfs, to_dbfs(rms));
+        let change = self.band_change(&band_amplitude);
+        // The very first frame has nothing to be compared with.
+        let onsets = if self.has_previous {
+            self.onsets.update(&change, &band_dbfs)
+        } else {
+            OnsetOutput::default()
+        };
+        self.has_previous = true;
         let mut spectrum = [0.0; SPECTRUM_BINS];
         for (s, span) in self.spectrum_bins.iter().enumerate() {
             spectrum[s] = normalize_db(to_dbfs(span.loudest(&self.magnitude)), floor, ceiling);
@@ -255,9 +291,29 @@ impl Analyzer {
             bands: agc.bands,
             band_reference_dbfs: agc.band_reference_dbfs,
             agc_gain_db: agc.gain_db,
+            band_onset: onsets.band_strength,
+            onset: onsets.onset,
             spectrum,
             end_sample,
         };
+    }
+
+    /// Change of each band since the previous frame, in nepers of log-compressed amplitude
+    /// (§6.3), positive for a rise. The onset detector uses the rises (half-wave rectified, so
+    /// a note dying away is not an onset) and the size of the changes either way to set its
+    /// threshold. The band's amplitude is the energy of all its bins, so a loud steady sound
+    /// keeps the change small and weak noisy bins hardly move it; per-bin flux let those bins
+    /// drown a kick in a dense bass mix (M2 task 2, `docs/tuning-log.md`). Records this
+    /// frame's values for the next call.
+    fn band_change(&mut self, amplitude: &[f32; BAND_COUNT]) -> [f32; BAND_COUNT] {
+        let gamma = self.config.onset_log_gamma;
+        let mut change = [0.0; BAND_COUNT];
+        for (b, &a) in amplitude.iter().enumerate() {
+            let log = (gamma * a).ln_1p();
+            change[b] = log - self.previous_band_log[b];
+            self.previous_band_log[b] = log;
+        }
+        change
     }
 }
 

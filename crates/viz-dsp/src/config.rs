@@ -39,6 +39,39 @@ pub struct DspConfig {
     /// The level that `agc_gain_db` brings the whole signal's long-term level to, in dBFS.
     /// For the debug readout only.
     pub agc_nominal_dbfs: f32,
+    /// Compression of the magnitudes before the spectral flux, `ln(1 + gamma * |X|)` (§6.1),
+    /// unitless; a full-scale sine reads 1. Larger makes quiet bins count as much as loud ones.
+    pub onset_log_gamma: f32,
+    /// How much past flux the adaptive onset threshold looks at, in seconds.
+    pub onset_history_s: f32,
+    /// No onsets are reported until this much flux has been seen, in seconds.
+    pub onset_min_history_s: f32,
+    /// The threshold is the median of the past flux plus this many median absolute
+    /// deviations (§6.3, unitless). Larger means fewer, surer onsets.
+    pub onset_threshold_k: f32,
+    /// The threshold never goes below this, in nepers (the unit of the log magnitudes) of rise
+    /// per bin. It stops a perfectly steady sound, whose flux has no spread, from reporting
+    /// onsets from tiny wobbles.
+    pub onset_min_flux: f32,
+    /// After an onset, the same band reports none for at least this long, in seconds (§6.3).
+    pub onset_refractory_s: f32,
+    /// An onset whose flux is this many times the threshold has strength 1 (unitless, above 1).
+    pub onset_full_strength_ratio: f32,
+    /// A band whose flux is at least this fraction of its threshold counts as taking part in an
+    /// onset, even if it did not quite fire (unitless, 0 to 1). It lets a snare's bands
+    /// count together when one of them is a hair under.
+    pub onset_class_ratio: f32,
+    /// A bass onset is a kick only if the bass level is at least this many dB above the
+    /// high-mid and treble level at that moment (the spectral tilt). A kick is bass-heavy; a
+    /// snare's noise, which has a little bass in it, is not.
+    pub onset_kick_min_tilt_db: f32,
+    /// A mid-band onset is a snare only if the low-mid, mid and high-mid levels (150 Hz to
+    /// 6 kHz) lie within this many dB of each other. A snare is flat across that range; a kick
+    /// falls steeply and a hat rises steeply.
+    pub onset_snare_flatness_db: f32,
+    /// After a kick event, no other is reported for this long, in seconds. A kick's pitch
+    /// falls from the bass band into the sub band, which would otherwise count twice.
+    pub onset_kick_refractory_s: f32,
 }
 
 impl Default for DspConfig {
@@ -58,6 +91,17 @@ impl Default for DspConfig {
             agc_reference_level: 0.5,
             agc_min_reference_dbfs: -60.0,
             agc_nominal_dbfs: -20.0,
+            onset_log_gamma: 1_000.0,
+            onset_history_s: 1.0,
+            onset_min_history_s: 0.25,
+            onset_threshold_k: 6.0,
+            onset_min_flux: 0.2,
+            onset_refractory_s: 0.05,
+            onset_full_strength_ratio: 3.0,
+            onset_class_ratio: 0.8,
+            onset_kick_min_tilt_db: 6.0,
+            onset_snare_flatness_db: 15.0,
+            onset_kick_refractory_s: 0.1,
         }
     }
 }
@@ -128,6 +172,50 @@ impl DspConfig {
                 self.agc_min_reference_dbfs.is_finite() && self.agc_nominal_dbfs.is_finite(),
                 "agc_min_reference_dbfs and agc_nominal_dbfs must be finite",
             ),
+            (
+                self.onset_log_gamma.is_finite() && self.onset_log_gamma > 0.0,
+                "onset_log_gamma must be positive",
+            ),
+            (
+                self.onset_history_s.is_finite()
+                    && self.onset_history_s > 0.0
+                    && self.onset_min_history_s >= 0.0
+                    && self.onset_min_history_s <= self.onset_history_s,
+                "onset_history_s must be positive and onset_min_history_s between 0 and it",
+            ),
+            (
+                self.onset_threshold_k.is_finite() && self.onset_threshold_k > 0.0,
+                "onset_threshold_k must be positive",
+            ),
+            (
+                self.onset_min_flux.is_finite() && self.onset_min_flux >= 0.0,
+                "onset_min_flux must be zero or more",
+            ),
+            (
+                self.onset_refractory_s.is_finite() && self.onset_refractory_s >= 0.0,
+                "onset_refractory_s must be zero or more",
+            ),
+            (
+                self.onset_full_strength_ratio.is_finite() && self.onset_full_strength_ratio > 1.0,
+                "onset_full_strength_ratio must be above 1",
+            ),
+            (
+                self.onset_class_ratio > 0.0 && self.onset_class_ratio <= 1.0,
+                "onset_class_ratio must be above 0 and at most 1",
+            ),
+            (
+                self.onset_kick_min_tilt_db.is_finite(),
+                "onset_kick_min_tilt_db must be finite",
+            ),
+            (
+                self.onset_snare_flatness_db.is_finite() && self.onset_snare_flatness_db >= 0.0,
+                "onset_snare_flatness_db must be zero or more",
+            ),
+            (
+                self.onset_kick_refractory_s.is_finite()
+                    && self.onset_kick_refractory_s >= self.onset_refractory_s,
+                "onset_kick_refractory_s must be at least onset_refractory_s",
+            ),
         ];
         match checks.iter().find(|(ok, _)| !ok) {
             Some((_, message)) => Err(ConfigError(message)),
@@ -172,6 +260,24 @@ mod tests {
         assert!(bad(|c| c.agc_reference_level = 0.0));
         assert!(bad(|c| c.agc_min_reference_dbfs = f32::NEG_INFINITY));
         assert!(bad(|c| c.agc_nominal_dbfs = f32::NAN));
+        assert!(bad(|c| c.onset_log_gamma = 0.0));
+        assert!(bad(|c| c.onset_history_s = 0.0));
+        assert!(bad(|c| c.onset_min_history_s = c.onset_history_s + 1.0));
+        assert!(bad(|c| c.onset_threshold_k = -1.0));
+        assert!(bad(|c| c.onset_min_flux = f32::NAN));
+        assert!(bad(|c| c.onset_refractory_s = -0.01));
+        assert!(bad(|c| c.onset_full_strength_ratio = 1.0));
+        assert!(bad(|c| c.onset_class_ratio = 0.0));
+        assert!(bad(|c| c.onset_class_ratio = 1.5));
+        assert!(bad(|c| c.onset_kick_min_tilt_db = f32::NAN));
+        assert!(bad(|c| c.onset_snare_flatness_db = -1.0));
+        assert!(bad(|c| c.onset_snare_flatness_db = f32::NAN));
+        assert!(bad(|c| c.onset_kick_refractory_s = 0.01));
+    }
+
+    #[test]
+    fn the_refractory_period_is_the_one_in_section_6_3() {
+        assert_eq!(DspConfig::default().onset_refractory_s, 0.05);
     }
 
     #[test]
