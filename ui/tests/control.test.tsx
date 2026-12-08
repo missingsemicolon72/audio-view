@@ -11,6 +11,7 @@ import {
 } from "../src/control/delay-model";
 import type { FeatureFrame } from "../src/shared/FeatureFrame";
 import { JitterBuffer } from "../src/renderer/feature-source";
+import { makeFrame } from "./frame-fixture";
 
 const range: DelayRange = { min: 0, max: 500, step: 5 };
 
@@ -94,14 +95,7 @@ describe("CalibrationHint", () => {
 describe("visual delay in the jitter buffer", () => {
   it("makes the shown frame older by exactly the delay", () => {
     const period = 1000 / 60;
-    const frame = (seq: number): FeatureFrame => ({
-      schemaVersion: 1,
-      t: (seq * period) / 1000,
-      seq,
-      level: { rms: 0, peak: 0, silent: false },
-      bands: [0, 0, 0, 0, 0, 0],
-      spectrum: [],
-    });
+    const frame = (seq: number): FeatureFrame => makeFrame({ t: (seq * period) / 1000, seq });
     const buffer = new JitterBuffer({ capacity: 64, holdMs: 15, staleMs: 250 });
     for (let seq = 0; seq < 60; seq++) buffer.push(frame(seq), 1000 + seq * period + 4);
     const meanAge = (): number => {

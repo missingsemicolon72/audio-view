@@ -5,12 +5,12 @@ use std::sync::Arc;
 
 use realfft::num_complex::Complex;
 use realfft::{RealFftPlanner, RealToComplex};
-use viz_features::{BAND_COUNT, BAND_EDGES_HZ, SPECTRUM_BINS};
+use viz_features::{BAND_COUNT, BAND_EDGES_HZ, Onset, SPECTRUM_BINS};
 
 use crate::agc::Agc;
 use crate::config::{ConfigError, DspConfig};
 use crate::level::{SILENCE_DBFS, normalize_db, to_dbfs};
-use crate::onset::{Onset, OnsetOutput, Onsets};
+use crate::onset::{OnsetOutput, Onsets};
 
 /// Equivalent noise bandwidth of the Hann window, in bins. Summed bin power divided by it gives
 /// a sine back its true amplitude, wherever the sine falls between bins.

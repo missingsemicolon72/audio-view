@@ -7,7 +7,7 @@ import { startFeatureStream, type FeatureStream } from "./feature-stream";
 import { FrameStats } from "./frame-stats";
 import { createGlContext, fitCanvas } from "./gl";
 import { createHud } from "./hud";
-import { calibrationLine, delayLine, levelLine, truncate } from "./hud-model";
+import { calibrationLine, delayLine, eventsLine, levelLine, truncate } from "./hud-model";
 import type { IpcSummary } from "./ipc-stats";
 import { startIpcTest, type IpcTestRun } from "./ipc-test";
 import {
@@ -212,6 +212,7 @@ async function start(): Promise<void> {
           : {
               received: stream.received(),
               badMessages: stream.badMessages(),
+              onsets: stream.onsetCounts(),
               lastTenSeconds: stream.summary(),
             },
     };
@@ -257,6 +258,7 @@ async function start(): Promise<void> {
       `canvas ${canvas.width}x${canvas.height} @ dpr ${window.devicePixelRatio.toFixed(2)} | ${renderLabel}${glInfo.premultipliedAlpha ? "" : " | NOT premultiplied"}`,
       glInfo.renderer,
       ...(slowLines.source === null ? [] : [slowLines.source]),
+      ...(stream === null ? [] : [eventsLine(stream.onsetCounts())]),
       levelLine(shown),
       delayLine(delay),
       ...(calibration === null ? [] : [calibrationLine(calibration)]),

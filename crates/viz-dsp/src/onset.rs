@@ -17,7 +17,7 @@
 //! Clean-room, from the papers (G7). Real time and causal: a frame is judged on its own and
 //! the past, never the future, and nothing allocates after [`Onsets::new`].
 
-use viz_features::BAND_COUNT;
+use viz_features::{BAND_COUNT, Onset};
 
 use crate::config::DspConfig;
 
@@ -32,16 +32,6 @@ const SNARE_FLAT_BANDS: [usize; 3] = [2, 3, 4];
 const SNARE_BROADBAND_BANDS: [usize; 2] = [4, 5];
 /// The treble band: a hat (§6.3).
 const HAT_BAND: usize = 5;
-
-/// What happened in one frame, as seen by the visuals (§4.3 `onset`).
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct Onset {
-    /// Strength of the strongest onset in any band this frame, 0 to 1; 0 when there was none.
-    pub strength: f32,
-    pub kick: bool,
-    pub snare: bool,
-    pub hat: bool,
-}
 
 /// Result of [`Onsets::update`].
 #[derive(Debug, Clone, Copy, PartialEq, Default)]

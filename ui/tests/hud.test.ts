@@ -6,6 +6,7 @@ import {
   barRects,
   calibrationLine,
   delayLine,
+  eventsLine,
   formatDbfs,
   hudLayout,
   levelLine,
@@ -13,17 +14,15 @@ import {
   truncate,
 } from "../src/renderer/hud-model";
 import { SnapshotPlan } from "../src/renderer/snapshot";
+import { makeFrame } from "./frame-fixture";
 
 function frame(overrides: Partial<FeatureFrame> = {}): FeatureFrame {
-  return {
-    schemaVersion: 1,
-    t: 0,
-    seq: 0,
-    level: { rms: 0.1, peak: 0.5, silent: false },
+  return makeFrame({
+    level: { rms: 0.1, peak: 0.5, agcGainDb: 0, silent: false },
     bands: [0.1, 0.2, 0.4, 0.6, 0.8, 1],
     spectrum: Array.from({ length: 64 }, (_, i) => i / 63),
     ...overrides,
-  };
+  });
 }
 
 interface Call {
@@ -84,10 +83,10 @@ describe("hud layout and bars", () => {
 describe("hud text", () => {
   it("shows level and the silent flag", () => {
     expect(levelLine(null)).toBe("level: no frame");
-    expect(levelLine(frame({ level: { rms: 0.1, peak: 0.5, silent: false } }))).toBe(
+    expect(levelLine(frame({ level: { rms: 0.1, peak: 0.5, agcGainDb: 0, silent: false } }))).toBe(
       "level: rms -20.0 | peak -6.0 dBFS | signal",
     );
-    expect(levelLine(frame({ level: { rms: 0, peak: 0, silent: true } }))).toBe(
+    expect(levelLine(frame({ level: { rms: 0, peak: 0, agcGainDb: 0, silent: true } }))).toBe(
       "level: rms -inf | peak -inf dBFS | SILENT",
     );
     expect(formatDbfs(1)).toBe("0.0");
@@ -99,6 +98,10 @@ describe("hud text", () => {
     );
     expect(delayLine({ visualMs: 0, holdMs: 15, ageMs: null })).toContain("frame age - ms");
     expect(delayLine({ visualMs: null, holdMs: null, ageMs: null })).toContain("timeline");
+  });
+
+  it("counts the drum events that have arrived", () => {
+    expect(eventsLine({ kick: 12, snare: 3, hat: 40 })).toBe("events: kick 12 | snare 3 | hat 40");
   });
 
   it("says clearly when the audible calibration is on", () => {
@@ -153,7 +156,10 @@ describe("drawHud", () => {
     const quiet = recorder();
     drawHud(quiet.ctx, {
       lines,
-      frame: frame({ level: { rms: 0, peak: 0, silent: true }, bands: [0, 0, 0, 0, 0, 0] }),
+      frame: frame({
+        level: { rms: 0, peak: 0, agcGainDb: 0, silent: true },
+        bands: [0, 0, 0, 0, 0, 0],
+      }),
     });
     expect(quiet.calls.some((c) => c.op === "fillRect" && c.fill === "#4ade80")).toBe(false);
     expect(quiet.calls.some((c) => c.op === "fillText" && c.args[0] === "SILENT")).toBe(true);

@@ -13,6 +13,11 @@ rms: number,
  */
 peak: number, 
 /**
+ * The gain that would bring the signal's long-term level to the nominal level, in dB
+ * (§6.2). A debug readout: the signal itself is not changed.
+ */
+agcGainDb: number, 
+/**
  * The input is below the noise floor or nothing is playing: visuals stay dark.
  */
 silent: boolean, };

@@ -11,8 +11,16 @@ export interface FeatureStream {
   /** Messages that were not a valid FeatureFrame. */
   badMessages(): number;
   latest(): FeatureFrame | null;
+  /** Kick, snare and hat events seen since the stream started (§6.3). */
+  onsetCounts(): OnsetCounts;
   /** Rate, loss and delivery jitter over the last {@link STATS_WINDOW_FRAMES} frames. */
   summary(): IpcSummary;
+}
+
+export interface OnsetCounts {
+  kick: number;
+  snare: number;
+  hat: number;
 }
 
 /**
@@ -26,6 +34,7 @@ export async function startFeatureStream(
   let received = 0;
   let bad = 0;
   let latest: FeatureFrame | null = null;
+  const onsets: OnsetCounts = { kick: 0, snare: 0, hat: 0 };
 
   const channel = new Channel<unknown>((message) => {
     const arrivalMs = performance.now();
@@ -35,6 +44,9 @@ export async function startFeatureStream(
     }
     received += 1;
     latest = message;
+    onsets.kick += Number(message.onset.kick);
+    onsets.snare += Number(message.onset.snare);
+    onsets.hat += Number(message.onset.hat);
     arrivals.push(message.seq, message.t * 1000, arrivalMs);
     onFrame?.(message, arrivalMs);
   });
@@ -44,6 +56,7 @@ export async function startFeatureStream(
     received: () => received,
     badMessages: () => bad,
     latest: () => latest,
+    onsetCounts: () => ({ ...onsets }),
     summary: () => arrivals.summary(),
   };
 }

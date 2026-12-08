@@ -1,17 +1,14 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { FeatureFrame } from "../src/shared/FeatureFrame";
-import { ArrivalWindow, isFeatureFrame } from "../src/renderer/live-frames";
+import {
+  ArrivalWindow,
+  isFeatureFrame,
+  SUPPORTED_SCHEMA_VERSION,
+} from "../src/renderer/live-frames";
+import { makeFrame } from "./frame-fixture";
 
-function frame(seq: number): FeatureFrame {
-  return {
-    schemaVersion: 1,
-    t: seq / 60,
-    seq,
-    level: { rms: 0.1, peak: 0.2, silent: false },
-    bands: [0, 0, 0, 0, 0, 0],
-    spectrum: new Array<number>(64).fill(0),
-  };
-}
+const frame = (seq: number): FeatureFrame => makeFrame({ seq, t: seq / 60 });
 
 describe("isFeatureFrame", () => {
   it("accepts a frame as the shell sends it", () => {
@@ -27,6 +24,34 @@ describe("isFeatureFrame", () => {
     expect(isFeatureFrame({ ...frame(0), t: "0" })).toBe(false);
     expect(isFeatureFrame({ ...frame(0), bands: null })).toBe(false);
     expect(isFeatureFrame({ ...frame(0), level: { rms: 0 } })).toBe(false);
+  });
+
+  it("rejects frames without the onset fields, and frames of another schema version", () => {
+    const noOnset: Partial<FeatureFrame> = frame(0);
+    delete noOnset.onset;
+    const noBandOnset: Partial<FeatureFrame> = frame(0);
+    delete noBandOnset.bandOnset;
+    expect(isFeatureFrame(noOnset)).toBe(false);
+    expect(isFeatureFrame(noBandOnset)).toBe(false);
+    expect(isFeatureFrame({ ...frame(0), onset: { strength: 0, kick: 1 } })).toBe(false);
+    expect(isFeatureFrame({ ...frame(0), level: { rms: 0, peak: 0, silent: false } })).toBe(false);
+    // A frame from an older or newer shell is not drawn.
+    expect(isFeatureFrame({ ...frame(0), schemaVersion: SUPPORTED_SCHEMA_VERSION - 1 })).toBe(
+      false,
+    );
+    expect(isFeatureFrame({ ...frame(0), schemaVersion: SUPPORTED_SCHEMA_VERSION + 1 })).toBe(
+      false,
+    );
+  });
+
+  it("supports exactly the schema version the Rust side sends", () => {
+    const rust = readFileSync(
+      new URL("../../crates/viz-features/src/lib.rs", import.meta.url),
+      "utf8",
+    );
+    const match = /pub const SCHEMA_VERSION: u32 = (\d+);/.exec(rust);
+    expect(match).not.toBeNull();
+    expect(Number(match?.[1])).toBe(SUPPORTED_SCHEMA_VERSION);
   });
 });
 

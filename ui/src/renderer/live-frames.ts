@@ -1,21 +1,37 @@
 import type { FeatureFrame } from "../shared/FeatureFrame";
 import { summarizeIpc, type IpcArrival, type IpcSummary } from "./ipc-stats";
 
+/**
+ * The frame layout this page understands. Must equal `SCHEMA_VERSION` in
+ * `crates/viz-features/src/lib.rs`; a test compares the two. A frame of another version is
+ * counted as bad instead of being drawn from fields that may have moved.
+ */
+export const SUPPORTED_SCHEMA_VERSION = 2;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
 /** Checks the parts of a FeatureFrame the page relies on, so a malformed message is counted
  * instead of breaking the render loop. */
 export function isFeatureFrame(value: unknown): value is FeatureFrame {
-  if (typeof value !== "object" || value === null) return false;
-  const f = value as Record<string, unknown>;
-  const level = f.level;
+  if (!isRecord(value)) return false;
+  const { level, onset } = value;
   return (
-    typeof f.schemaVersion === "number" &&
-    typeof f.t === "number" &&
-    typeof f.seq === "number" &&
-    Array.isArray(f.bands) &&
-    Array.isArray(f.spectrum) &&
-    typeof level === "object" &&
-    level !== null &&
-    typeof (level as Record<string, unknown>).silent === "boolean"
+    value.schemaVersion === SUPPORTED_SCHEMA_VERSION &&
+    typeof value.t === "number" &&
+    typeof value.seq === "number" &&
+    Array.isArray(value.bands) &&
+    Array.isArray(value.bandOnset) &&
+    Array.isArray(value.spectrum) &&
+    isRecord(level) &&
+    typeof level.silent === "boolean" &&
+    typeof level.agcGainDb === "number" &&
+    isRecord(onset) &&
+    typeof onset.strength === "number" &&
+    typeof onset.kick === "boolean" &&
+    typeof onset.snare === "boolean" &&
+    typeof onset.hat === "boolean"
   );
 }
 

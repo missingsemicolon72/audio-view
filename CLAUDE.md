@@ -194,7 +194,7 @@ out/                       # GITIGNORED. Analysis dumps, rendered frames.
 Define in `viz-features`, generate TS types with `ts-rs`. Add `schema_version`. Fields (all normalized, f32 unless noted):
 
 - `t` (f64 seconds, monotonic, from the capture clock), `seq` (u64)
-- `level`: `rms`, `peak`, `agc_gain`, `silent` (bool)
+- `level`: `rms`, `peak`, `agc_gain_db` (dB, the unit is in the name), `silent` (bool)
 - `bands[6]`: normalized energy for sub 20–60 Hz, bass 60–150, low-mid 150–500, mid 500–2k, high-mid 2k–6k, treble 6k–20k; plus `band_onset[6]` (onset strength per band)
 - `spectrum[64]`: log-spaced normalized magnitudes (for bar visuals); `waveform[256]`: recent downsampled samples (for scope visuals)
 - `onset`: `strength`, `kick`, `snare`, `hat` (bool event flags for this frame)
@@ -248,7 +248,7 @@ Crate: `viz-dsp`. Pure functions and structs with preallocated state. All parame
 
 - Per-band and global long-term level trackers (about 10–20 s time constant). The normalizer should **rise slowly and fall slowly**, so a drop still reads as bigger than the build-up before it.
 - **Noise gate:** below a configurable floor (start at −60 dBFS) do not amplify. Silence must stay visually silent.
-- Expose `agc_gain` and `silent` in the frame for debugging.
+- Expose `agc_gain_db` and `silent` in the frame for debugging.
 
 ### 6.3 Onsets
 

@@ -17,4 +17,4 @@ pub mod synth;
 pub use analyzer::{Analysis, Analyzer};
 pub use config::{ConfigError, DspConfig, MIN_FFT_SIZE};
 pub use level::{SILENCE_DBFS, downmix, normalize_db, to_dbfs};
-pub use onset::Onset;
+pub use viz_features::Onset;

@@ -2,18 +2,12 @@ import { describe, expect, it } from "vitest";
 import type { FeatureFrame } from "../src/shared/FeatureFrame";
 import { JitterBuffer, TimelineSource } from "../src/renderer/feature-source";
 import { KICK_TIMELINE, kickTimeline, kickTimelineDuration } from "../src/renderer/timeline";
+import { makeFrame } from "./frame-fixture";
 
 const PERIOD_MS = 1000 / 60;
 
 function frame(seq: number): FeatureFrame {
-  return {
-    schemaVersion: 1,
-    t: (seq * PERIOD_MS) / 1000,
-    seq,
-    level: { rms: 0, peak: 0, silent: false },
-    bands: [0, 0, 0, 0, 0, 0],
-    spectrum: [],
-  };
+  return makeFrame({ t: (seq * PERIOD_MS) / 1000, seq });
 }
 
 /** Page clock = engine clock + 1000 ms; frame n arrives `delay(n)` ms after its capture. */
@@ -82,6 +76,20 @@ describe("TimelineSource and the kick timeline", () => {
     const betweenBeats = source.frameAtTime(k.silenceBeforeS + 1.25);
     expect(onBeat?.bands[1]).toBeCloseTo(k.kickPeak, 6);
     expect(betweenBeats?.bands[1] ?? 1).toBeLessThan(0.3);
+  });
+
+  it("has exactly one kick event per beat, on the beat, and none in silence", () => {
+    const kicks = frames.filter((f) => f.onset.kick);
+    const beats = Math.round(k.kicksS * (k.bpm / 60));
+    expect(kicks).toHaveLength(beats);
+    kicks.forEach((f, i) => {
+      expect(f.t).toBeCloseTo(k.silenceBeforeS + (i * 60) / k.bpm, 9);
+      expect(f.onset.strength).toBe(1);
+      expect(f.bandOnset.slice(0, 2)).toEqual([1, 1]);
+      expect(f.bandOnset.slice(2).every((s) => s === 0)).toBe(true);
+    });
+    expect(frames.filter((f) => f.level.silent).every((f) => !f.onset.kick)).toBe(true);
+    expect(frames.every((f) => !f.onset.snare && !f.onset.hat)).toBe(true);
   });
 
   it("loops, and finds frames by time", () => {

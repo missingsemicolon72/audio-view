@@ -7,8 +7,9 @@
 use serde::{Serialize, Serializer};
 use ts_rs::TS;
 
-/// Bumped whenever a field is added, removed or changes meaning.
-pub const SCHEMA_VERSION: u32 = 1;
+/// Bumped whenever a field is added, removed or changes meaning. 2 added the AGC gain, the
+/// per-band onset strengths and the onset events (M2).
+pub const SCHEMA_VERSION: u32 = 2;
 
 /// Number of frequency bands in [`FeatureFrame::bands`].
 pub const BAND_COUNT: usize = 6;
@@ -34,14 +35,34 @@ pub struct Level {
     pub rms: f32,
     /// Largest absolute sample in the analysis window, linear full scale.
     pub peak: f32,
+    /// The gain that would bring the signal's long-term level to the nominal level, in dB
+    /// (§6.2). A debug readout: the signal itself is not changed.
+    pub agc_gain_db: f32,
     /// The input is below the noise floor or nothing is playing: visuals stay dark.
     pub silent: bool,
 }
 
+/// Drum events on one frame (§4.3 `onset`, §6.3). The flags are events, true on the frame the
+/// hit was detected, not states. Whoever thins frames out must carry them over to a frame
+/// that is kept, or they are lost.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, rename_all = "camelCase")]
+pub struct Onset {
+    /// Strength of the strongest onset in any band, 0 to 1; 0 when there was none.
+    pub strength: f32,
+    /// A bass-heavy onset: a kick drum.
+    pub kick: bool,
+    /// A flat, broadband onset from the low-mids up: a snare.
+    pub snare: bool,
+    /// A treble onset that is not a snare: a hi-hat.
+    pub hat: bool,
+}
+
 /// One analysis result, sent to the renderer at about 60 Hz.
 ///
-/// This is the M1 subset of §4.3. Later milestones add fields (onsets, beat, tonal, dynamics,
-/// structure) and bump [`SCHEMA_VERSION`].
+/// This is the M1 subset of §4.3 plus the M2 onsets. Later milestones add fields (beat, tonal,
+/// dynamics, structure) and bump [`SCHEMA_VERSION`].
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, rename_all = "camelCase")]
@@ -57,6 +78,11 @@ pub struct FeatureFrame {
     /// the usual level, louder reads higher, and silence is 0. Band edges in [`BAND_EDGES_HZ`].
     #[ts(type = "Array<number>")]
     pub bands: [f32; BAND_COUNT],
+    /// Strength of the onset in each band on this frame, 0 to 1; 0 where there was none.
+    #[ts(type = "Array<number>")]
+    pub band_onset: [f32; BAND_COUNT],
+    /// Kick, snare and hat events on this frame.
+    pub onset: Onset,
     /// Log-spaced magnitudes, normalized 0 to 1, lowest frequency first.
     #[serde(serialize_with = "as_seq")]
     #[ts(type = "Array<number>")]
@@ -64,7 +90,7 @@ pub struct FeatureFrame {
 }
 
 impl FeatureFrame {
-    /// A frame of silence: every value zero and `silent` set.
+    /// A frame of silence: every value zero, no events, and `silent` set.
     pub fn silent(seq: u64, t: f64) -> Self {
         Self {
             schema_version: SCHEMA_VERSION,
@@ -75,6 +101,8 @@ impl FeatureFrame {
                 ..Level::default()
             },
             bands: [0.0; BAND_COUNT],
+            band_onset: [0.0; BAND_COUNT],
+            onset: Onset::default(),
             spectrum: [0.0; SPECTRUM_BINS],
         }
     }
@@ -102,9 +130,17 @@ mod tests {
             level: Level {
                 rms: value,
                 peak: value,
+                agc_gain_db: value,
                 silent: false,
             },
             bands: [value; BAND_COUNT],
+            band_onset: [value; BAND_COUNT],
+            onset: Onset {
+                strength: value,
+                kick: true,
+                snare: true,
+                hat: true,
+            },
             spectrum: [value; SPECTRUM_BINS],
         }
     }
@@ -117,23 +153,38 @@ mod tests {
         assert_eq!(json["t"], 1.5);
         assert_eq!(json["level"]["silent"], true);
         assert_eq!(json["level"]["rms"], 0.0);
+        assert_eq!(json["level"]["agcGainDb"], 0.0);
         assert_eq!(json["bands"].as_array().map(Vec::len), Some(BAND_COUNT));
+        assert_eq!(json["bandOnset"].as_array().map(Vec::len), Some(BAND_COUNT));
         assert_eq!(
             json["spectrum"].as_array().map(Vec::len),
             Some(SPECTRUM_BINS)
         );
+        for flag in ["kick", "snare", "hat"] {
+            assert_eq!(json["onset"][flag], false, "{flag}");
+        }
+        assert_eq!(json["onset"]["strength"], 0.0);
         let keys: Vec<&str> = json
             .as_object()
             .unwrap()
             .keys()
             .map(String::as_str)
             .collect();
-        assert_eq!(keys.len(), 6, "unexpected fields: {keys:?}");
+        assert_eq!(keys.len(), 8, "unexpected fields: {keys:?}");
+    }
+
+    #[test]
+    fn a_silent_frame_has_no_events() {
+        let frame = FeatureFrame::silent(0, 0.0);
+        assert_eq!(frame.onset, Onset::default());
+        assert_eq!(frame.band_onset, [0.0; BAND_COUNT]);
+        assert!(frame.level.silent);
     }
 
     #[test]
     fn a_frame_fits_the_direct_ipc_path() {
         let text = serde_json::to_string(&longest_frame()).unwrap();
+        eprintln!("worst-case frame: {} bytes", text.len());
         assert!(
             text.len() < MAX_FRAME_JSON_BYTES,
             "worst-case frame is {} bytes, over {MAX_FRAME_JSON_BYTES}",
@@ -148,6 +199,7 @@ mod tests {
         let text = serde_json::to_string(&Level {
             rms: 0.1,
             peak: 0.0,
+            agc_gain_db: 0.0,
             silent: false,
         })
         .unwrap();

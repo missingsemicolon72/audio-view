@@ -121,6 +121,11 @@ export interface HudDelay {
   ageMs: number | null;
 }
 
+/** The HUD line counting the drum events (§6.3) that have reached the page. */
+export function eventsLine(counts: { kick: number; snare: number; hat: number }): string {
+  return `events: kick ${counts.kick} | snare ${counts.snare} | hat ${counts.hat}`;
+}
+
 /** The HUD line shown while the audible calibration click track plays. */
 export function calibrationLine(info: { periodS: number; amplitude: number }): string {
   return `CALIBRATING: thump every ${info.periodS} s (peak ${info.amplitude.toFixed(2)})`;

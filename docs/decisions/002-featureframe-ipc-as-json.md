@@ -23,6 +23,10 @@ Send FeatureFrames as JSON over a `Channel`, serialized from typed Rust structs 
 - Frame size is a tested budget. If a later field (for example a larger waveform) pushes a frame over 8 KB, the options are: reduce precision, send the waveform less often, or move to a binary format with its own ADR.
 - Raw transport stays available behind the same `FeatureSource` interface if measurements ever favour it.
 
+## Schema v2 (M2 task 3, 2026-12-09)
+
+Version 2 adds the AGC gain, the six band onset strengths and the `onset` events. The worst-case frame (every number at its longest in JSON) is **1489 bytes**, about a fifth of the 8 KB limit, so JSON over the direct path still has plenty of room for the beat, tonal and structure fields of M4 and M6. The test `a_frame_fits_the_direct_ipc_path` keeps checking it.
+
 ## Measured with real frames (M1 task 4, 2026-12-01)
 
 `audioview.exe --auto-exit-seconds 30 --size 560x200 --stats-file out/...`, system mix, release build, laptop on mains. The page computed the statistics over its last 600 frames (10 s), using each frame's capture time `t` in place of S3's send time, so the numbers are end-to-end (engine plus channel):

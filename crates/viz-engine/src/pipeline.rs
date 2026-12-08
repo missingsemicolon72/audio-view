@@ -2,7 +2,7 @@
 //! and `now` times passed in), so it can be tested without audio hardware or real time.
 
 use viz_dsp::{Analysis, Analyzer, ConfigError, DspConfig};
-use viz_features::{FeatureFrame, Level, SCHEMA_VERSION};
+use viz_features::{BAND_COUNT, FeatureFrame, Level, Onset, SCHEMA_VERSION};
 
 /// Settings for [`Pipeline`].
 #[derive(Debug, Clone, PartialEq)]
@@ -68,7 +68,34 @@ impl Emitter {
     }
 }
 
-fn frame_from(a: &Analysis, seq: u64, t: f64) -> FeatureFrame {
+/// Onset events (§6.3) seen on analysis frames that were not sent, waiting to ride on the next
+/// frame that is. The analyzer makes about 94 frames a second and the engine sends 60, so
+/// without this a third of the kicks, snares and hats would never reach the renderer.
+#[derive(Debug, Default)]
+struct PendingOnsets {
+    band_onset: [f32; BAND_COUNT],
+    onset: Onset,
+}
+
+impl PendingOnsets {
+    /// Adds the events of one analysis frame: flags are OR-ed, strengths take the largest.
+    fn add(&mut self, a: &Analysis) {
+        for (mine, &new) in self.band_onset.iter_mut().zip(&a.band_onset) {
+            *mine = mine.max(new);
+        }
+        self.onset.strength = self.onset.strength.max(a.onset.strength);
+        self.onset.kick |= a.onset.kick;
+        self.onset.snare |= a.onset.snare;
+        self.onset.hat |= a.onset.hat;
+    }
+
+    /// Hands over everything collected so far and starts empty.
+    fn take(&mut self) -> Self {
+        std::mem::take(self)
+    }
+}
+
+fn frame_from(a: &Analysis, onsets: &PendingOnsets, seq: u64, t: f64) -> FeatureFrame {
     FeatureFrame {
         schema_version: SCHEMA_VERSION,
         t,
@@ -76,9 +103,12 @@ fn frame_from(a: &Analysis, seq: u64, t: f64) -> FeatureFrame {
         level: Level {
             rms: a.rms,
             peak: a.peak,
+            agc_gain_db: a.agc_gain_db,
             silent: a.silent,
         },
         bands: a.bands,
+        band_onset: onsets.band_onset,
+        onset: onsets.onset,
         spectrum: a.spectrum,
     }
 }
@@ -86,6 +116,7 @@ fn frame_from(a: &Analysis, seq: u64, t: f64) -> FeatureFrame {
 pub struct Pipeline {
     analyzer: Analyzer,
     emitter: Emitter,
+    pending: PendingOnsets,
     sample_rate_hz: f64,
     silence_gap_s: f64,
     /// Samples pushed into the analyzer so far (the analyzer counts from the same zero).
@@ -111,6 +142,7 @@ impl Pipeline {
                 last_t: f64::NEG_INFINITY,
                 seq: 0,
             },
+            pending: PendingOnsets::default(),
             sample_rate_hz,
             silence_gap_s: config.silence_gap_s,
             pushed: 0,
@@ -134,12 +166,23 @@ impl Pipeline {
         let newest = self.pushed + count - 1;
         let sample_rate_hz = self.sample_rate_hz;
         let Self {
-            analyzer, emitter, ..
+            analyzer,
+            emitter,
+            pending,
+            ..
         } = self;
         for piece in pieces {
             analyzer.push(piece, |a| {
                 let t = arrival_s - (newest - a.end_sample) as f64 / sample_rate_hz;
-                emitter.offer(t, |seq, t| frame_from(a, seq, t), FrameOrigin::Audio, out);
+                // Every analysis frame's events are collected, whether or not its frame is
+                // sent; the frame that is sent takes all of them.
+                pending.add(a);
+                emitter.offer(
+                    t,
+                    |seq, t| frame_from(a, &pending.take(), seq, t),
+                    FrameOrigin::Audio,
+                    out,
+                );
             });
         }
         self.pushed += count;
@@ -153,8 +196,19 @@ impl Pipeline {
             .last_packet_s
             .is_none_or(|t| now_s - t >= self.silence_gap_s);
         if quiet {
-            self.emitter
-                .offer(now_s, FeatureFrame::silent, FrameOrigin::Gap, out);
+            let Self {
+                emitter, pending, ..
+            } = self;
+            emitter.offer(
+                now_s,
+                |seq, t| {
+                    // Events from before the gap are stale: a silent frame has none.
+                    pending.take();
+                    FeatureFrame::silent(seq, t)
+                },
+                FrameOrigin::Gap,
+                out,
+            );
         }
     }
 }
@@ -162,6 +216,7 @@ impl Pipeline {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use viz_dsp::synth::{self, add_at};
 
     const SR: f64 = 48_000.0;
     /// Mono samples per 10 ms packet at 48 kHz, as WASAPI delivers them (spike S2).
@@ -314,6 +369,113 @@ mod tests {
                 .all(|(f, o)| *o == FrameOrigin::Gap && f.level.silent)
         );
         assert_increasing(&out);
+    }
+
+    /// A kick every beat and a hat every eighth at 120 BPM, for `drum_seconds`, then a second
+    /// of silence so the last events are not cut off by the end of the signal.
+    fn drums(drum_seconds: usize) -> Vec<f32> {
+        let beat = SR as usize / 2;
+        let kick = synth::kick(SR as f32, 0.5);
+        let mut signal = vec![0.0; (drum_seconds + 1) * SR as usize];
+        for i in 0..drum_seconds * 4 {
+            let at = i * beat / 2;
+            add_at(&mut signal, &synth::hat(SR as f32, 0.15, i as u32 + 1), at);
+            if i % 2 == 0 {
+                add_at(&mut signal, &kick, at);
+            }
+        }
+        signal
+    }
+
+    #[test]
+    fn every_onset_event_reaches_a_frame_that_is_sent() {
+        let signal = drums(12);
+        // What the analyzer itself reports, at about 94 frames a second.
+        let mut analyzer = Analyzer::new(DspConfig::default()).unwrap();
+        let (mut kicks, mut hats) = (0, 0);
+        analyzer.push(&signal, |a| {
+            kicks += usize::from(a.onset.kick);
+            hats += usize::from(a.onset.hat);
+        });
+        assert!(kicks >= 20 && hats >= 20, "{kicks} kicks, {hats} hats");
+
+        // What survives the thinning to 60 frames a second.
+        let mut p = pipeline();
+        let mut out = Vec::new();
+        feed(&mut p, &signal, 0.0, &mut out);
+        let sent = |flag: fn(&FeatureFrame) -> bool| out.iter().filter(|(f, _)| flag(f)).count();
+        assert_eq!(sent(|f| f.onset.kick), kicks, "kicks lost in the thinning");
+        assert_eq!(sent(|f| f.onset.hat), hats, "hats lost in the thinning");
+        // A sent frame with an event also says how strong it was, and in which band.
+        let hit = out.iter().find(|(f, _)| f.onset.kick).unwrap().0;
+        assert!(hit.onset.strength > 0.0);
+        assert!(
+            hit.band_onset[0].max(hit.band_onset[1]) > 0.0,
+            "{:?}",
+            hit.band_onset
+        );
+    }
+
+    #[test]
+    fn carried_events_merge_flags_and_keep_the_strongest() {
+        let mut analyzer = Analyzer::new(DspConfig::default()).unwrap();
+        let mut base = None;
+        analyzer.push(&vec![0.0; 4_096], |a| base = Some(*a));
+        let base = base.unwrap();
+        let with = |strength: f32, band: usize, kick: bool, hat: bool| {
+            let mut a = base;
+            a.onset = Onset {
+                strength,
+                kick,
+                snare: false,
+                hat,
+            };
+            a.band_onset[band] = strength;
+            a
+        };
+        let mut pending = PendingOnsets::default();
+        pending.add(&with(0.4, 1, true, false));
+        pending.add(&with(0.9, 5, false, true));
+        let merged = pending.take();
+        assert!(merged.onset.kick && merged.onset.hat && !merged.onset.snare);
+        assert_eq!(merged.onset.strength, 0.9);
+        assert_eq!((merged.band_onset[1], merged.band_onset[5]), (0.4, 0.9));
+        // Taking empties it.
+        assert_eq!(pending.take().onset, Onset::default());
+    }
+
+    #[test]
+    fn silent_gap_frames_carry_no_events() {
+        let mut p = pipeline();
+        let mut out = Vec::new();
+        let end = feed(&mut p, &drums(3), 0.0, &mut out);
+        let before = out.len();
+        wait(&mut p, end, end + 1.0, &mut out);
+        let gap: Vec<_> = out[before..]
+            .iter()
+            .filter(|(_, o)| *o == FrameOrigin::Gap)
+            .collect();
+        assert!(!gap.is_empty());
+        assert!(
+            gap.iter()
+                .all(|(f, _)| f.onset == Onset::default() && f.band_onset == [0.0; BAND_COUNT])
+        );
+    }
+
+    #[test]
+    fn frames_carry_the_agc_gain_readout() {
+        let mut p = pipeline();
+        let mut out = Vec::new();
+        feed(&mut p, &tone(6.0), 0.0, &mut out);
+        let last = out.last().unwrap().0;
+        // The tone has an RMS of -9.0 dBFS; the nominal level is -20 dBFS.
+        let rms_dbfs = 20.0 * last.level.rms.log10();
+        let expected = DspConfig::default().agc_nominal_dbfs - rms_dbfs;
+        assert!(
+            (last.level.agc_gain_db - expected).abs() < 1.0,
+            "gain {} dB, expected {expected}",
+            last.level.agc_gain_db
+        );
     }
 
     #[test]
