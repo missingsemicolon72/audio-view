@@ -3,23 +3,17 @@
 //! of event arrives within 64 ms after it (and not more than 11 ms before, for the window's
 //! sake), and the same event must not fire twice for one hit.
 
+use viz_dsp::scenes::{self, HitKind as Kind, Scene};
 use viz_dsp::synth::{self, add_at};
 use viz_dsp::{Analyzer, DspConfig};
 
-const SR: f32 = 48_000.0;
+const SR: f32 = scenes::SAMPLE_RATE_HZ;
+const BPM: f32 = 120.0;
 /// 120 BPM: a beat every half second.
 const BEAT: usize = 24_000;
-const EIGHTH: usize = BEAT / 2;
 const SECONDS: usize = 12;
 /// Events in the first seconds are ignored while the detector learns what is normal.
 const WARM_UP: usize = 2 * SR as usize;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
-    Kick,
-    Snare,
-    Hat,
-}
 
 #[derive(Debug, Clone, Copy)]
 struct Event {
@@ -36,6 +30,8 @@ impl Event {
             Kind::Kick => self.kick,
             Kind::Snare => self.snare,
             Kind::Hat => self.hat,
+            // The analyzer has no click or burst events.
+            Kind::Click | Kind::Burst => false,
         }
     }
 }
@@ -115,78 +111,35 @@ fn recall(s: &Score) -> f32 {
     s.found as f32 / s.hits.max(1) as f32
 }
 
-/// `count` copies of `hit`, `every` samples apart, as (signal, truth).
-fn pattern(
-    hit: &dyn Fn(usize) -> Vec<f32>,
-    every: usize,
-    kind: Kind,
-) -> (Vec<f32>, Vec<(usize, Kind)>) {
-    let mut signal = vec![0.0; SECONDS * SR as usize];
-    let mut truth = Vec::new();
-    for i in 0..signal.len() / every {
-        add_at(&mut signal, &hit(i), i * every);
-        truth.push((i * every, kind));
-    }
-    (signal, truth)
+/// A scene as the signal and its hits as (sample, kind).
+fn parts(scene: Scene) -> (Vec<f32>, Vec<(usize, Kind)>) {
+    let truth = scene.hits.iter().map(|h| (h.at_sample, h.kind)).collect();
+    (scene.signal, truth)
 }
 
+const SCENE_SECONDS: f32 = SECONDS as f32;
+
 fn kicks() -> (Vec<f32>, Vec<(usize, Kind)>) {
-    let kick = synth::kick(SR, 0.5);
-    pattern(&|_| kick.clone(), BEAT, Kind::Kick)
+    parts(scenes::kicks(SCENE_SECONDS, BPM))
 }
 
 fn snares() -> (Vec<f32>, Vec<(usize, Kind)>) {
-    pattern(&|i| synth::snare(SR, 0.4, i as u32 + 1), BEAT, Kind::Snare)
+    parts(scenes::snares(SCENE_SECONDS, BPM))
 }
 
 fn hats() -> (Vec<f32>, Vec<(usize, Kind)>) {
-    pattern(&|i| synth::hat(SR, 0.2, i as u32 + 1), EIGHTH, Kind::Hat)
+    parts(scenes::hats(SCENE_SECONDS, BPM))
 }
 
 /// Kick on beats 1 and 3, snare on 2 and 4, a hat on every eighth.
 fn full_beat() -> (Vec<f32>, Vec<(usize, Kind)>) {
-    let kick = synth::kick(SR, 0.5);
-    let mut signal = vec![0.0; SECONDS * SR as usize];
-    let mut truth = Vec::new();
-    for i in 0..signal.len() / EIGHTH {
-        let at = i * EIGHTH;
-        add_at(&mut signal, &synth::hat(SR, 0.15, 100 + i as u32), at);
-        truth.push((at, Kind::Hat));
-        match i % 8 {
-            0 | 4 => {
-                add_at(&mut signal, &kick, at);
-                truth.push((at, Kind::Kick));
-            }
-            2 | 6 => {
-                add_at(&mut signal, &synth::snare(SR, 0.4, 200 + i as u32), at);
-                truth.push((at, Kind::Snare));
-            }
-            _ => {}
-        }
-    }
-    (signal, truth)
+    parts(scenes::full_beat(SCENE_SECONDS, BPM))
 }
 
 /// A steady bass note with its harmonics and a noise bed, under a kick on every beat. The bed
 /// is as loud as the kick (0.5 against 0.5 peak), so only the rise stands out.
 fn dense_bass() -> (Vec<f32>, Vec<(usize, Kind)>) {
-    let n = SECONDS * SR as usize;
-    let mut signal = synth::sine(55.0, 0.3, SR, n);
-    for (multiple, amplitude) in [(2.0, 0.2), (3.0, 0.12), (4.0, 0.08)] {
-        add_at(
-            &mut signal,
-            &synth::sine(55.0 * multiple, amplitude, SR, n),
-            0,
-        );
-    }
-    add_at(&mut signal, &synth::white_noise(5, 0.03, n), 0);
-    let kick = synth::kick(SR, 0.5);
-    let mut truth = Vec::new();
-    for i in 0..n / BEAT {
-        add_at(&mut signal, &kick, i * BEAT);
-        truth.push((i * BEAT, Kind::Kick));
-    }
-    (signal, truth)
+    parts(scenes::dense_bass(SCENE_SECONDS, BPM))
 }
 
 #[test]
@@ -308,8 +261,7 @@ fn silence_and_steady_sounds_have_no_onsets() {
 #[test]
 fn detection_does_not_depend_on_how_loud_the_music_is() {
     let kick_at = |amplitude: f32| {
-        let kick = synth::kick(SR, amplitude);
-        let (signal, truth) = pattern(&|_| kick.clone(), BEAT, Kind::Kick);
+        let (signal, truth) = parts(scenes::kicks_with_level(SCENE_SECONDS, BPM, amplitude));
         score(&truth, &detect(&signal), Kind::Kick)
     };
     for amplitude in [0.5, 0.05, 0.01] {

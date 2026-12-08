@@ -93,6 +93,19 @@ pub fn hat(sample_rate_hz: f32, amplitude: f32, seed: u32) -> Vec<f32> {
     scale_to_peak(samples, amplitude)
 }
 
+/// One click, 5 ms: a Hann-windowed 1 kHz burst, sharp enough for tempo tests. Peak
+/// `amplitude`.
+pub fn click(sample_rate_hz: f32, amplitude: f32) -> Vec<f32> {
+    let length = (0.005 * sample_rate_hz) as usize;
+    let samples = (0..length)
+        .map(|i| {
+            let window = 0.5 * (1.0 - (TAU * i as f32 / (length - 1) as f32).cos());
+            window * (TAU * 1_000.0 * i as f32 / sample_rate_hz).sin()
+        })
+        .collect();
+    scale_to_peak(samples, amplitude)
+}
+
 /// Adds `hit` into `track` starting at sample `start`; whatever runs past the end is dropped.
 pub fn add_at(track: &mut [f32], hit: &[f32], start: usize) {
     for (target, &sample) in track.iter_mut().skip(start).zip(hit) {

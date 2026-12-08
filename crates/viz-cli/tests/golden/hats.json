@@ -1,0 +1,253 @@
+{
+  "preset": "hats",
+  "seconds": 12.0,
+  "bpm": 120.0,
+  "frames": 718,
+  "silentFrames": 399,
+  "bandMeans": [
+    0.0,
+    0.0,
+    0.006,
+    0.128,
+    0.128,
+    0.129
+  ],
+  "rmsDbfsMean": -37.3,
+  "events": [
+    {
+      "t": 0.267,
+      "kind": "hat",
+      "strength": 1.0
+    },
+    {
+      "t": 0.512,
+      "kind": "hat",
+      "strength": 1.0
+    },
+    {
+      "t": 0.768,
+      "kind": "hat",
+      "strength": 0.93
+    },
+    {
+      "t": 1.013,
+      "kind": "hat",
+      "strength": 1.0
+    },
+    {
+      "t": 1.269,
+      "kind": "hat",
+      "strength": 1.0
+    },
+    {
+      "t": 1.515,
+      "kind": "hat",
+      "strength": 0.53
+    },
+    {
+      "t": 1.76,
+      "kind": "hat",
+      "strength": 1.0
+    },
+    {
+      "t": 2.016,
+      "kind": "hat",
+      "strength": 0.63
+    },
+    {
+      "t": 2.261,
+      "kind": "hat",
+      "strength": 1.0
+    },
+    {
+      "t": 2.517,
+      "kind": "hat",
+      "strength": 0.82
+    },
+    {
+      "t": 2.763,
+      "kind": "hat",
+      "strength": 1.0
+    },
+    {
+      "t": 3.019,
+      "kind": "hat",
+      "strength": 0.9
+    },
+    {
+      "t": 3.264,
+      "kind": "hat",
+      "strength": 1.0
+    },
+    {
+      "t": 3.509,
+      "kind": "hat",
+      "strength": 1.0
+    },
+    {
+      "t": 3.765,
+      "kind": "hat",
+      "strength": 0.52
+    },
+    {
+      "t": 4.011,
+      "kind": "hat",
+      "strength": 1.0
+    },
+    {
+      "t": 4.267,
+      "kind": "hat",
+      "strength": 0.7
+    },
+    {
+      "t": 4.512,
+      "kind": "hat",
+      "strength": 1.0
+    },
+    {
+      "t": 4.768,
+      "kind": "hat",
+      "strength": 0.82
+    },
+    {
+      "t": 5.013,
+      "kind": "hat",
+      "strength": 1.0
+    },
+    {
+      "t": 5.269,
+      "kind": "hat",
+      "strength": 1.0
+    },
+    {
+      "t": 5.515,
+      "kind": "hat",
+      "strength": 0.53
+    },
+    {
+      "t": 5.76,
+      "kind": "hat",
+      "strength": 1.0
+    },
+    {
+      "t": 6.016,
+      "kind": "hat",
+      "strength": 0.61
+    },
+    {
+      "t": 6.261,
+      "kind": "hat",
+      "strength": 1.0
+    },
+    {
+      "t": 6.517,
+      "kind": "hat",
+      "strength": 0.8
+    },
+    {
+      "t": 6.763,
+      "kind": "hat",
+      "strength": 1.0
+    },
+    {
+      "t": 7.019,
+      "kind": "hat",
+      "strength": 0.89
+    },
+    {
+      "t": 7.264,
+      "kind": "hat",
+      "strength": 1.0
+    },
+    {
+      "t": 7.509,
+      "kind": "hat",
+      "strength": 1.0
+    },
+    {
+      "t": 7.765,
+      "kind": "hat",
+      "strength": 0.5
+    },
+    {
+      "t": 8.011,
+      "kind": "hat",
+      "strength": 1.0
+    },
+    {
+      "t": 8.267,
+      "kind": "hat",
+      "strength": 0.68
+    },
+    {
+      "t": 8.512,
+      "kind": "hat",
+      "strength": 1.0
+    },
+    {
+      "t": 8.768,
+      "kind": "hat",
+      "strength": 0.85
+    },
+    {
+      "t": 9.013,
+      "kind": "hat",
+      "strength": 1.0
+    },
+    {
+      "t": 9.269,
+      "kind": "hat",
+      "strength": 1.0
+    },
+    {
+      "t": 9.515,
+      "kind": "hat",
+      "strength": 0.56
+    },
+    {
+      "t": 9.76,
+      "kind": "hat",
+      "strength": 1.0
+    },
+    {
+      "t": 10.016,
+      "kind": "hat",
+      "strength": 0.64
+    },
+    {
+      "t": 10.261,
+      "kind": "hat",
+      "strength": 1.0
+    },
+    {
+      "t": 10.517,
+      "kind": "hat",
+      "strength": 0.78
+    },
+    {
+      "t": 10.763,
+      "kind": "hat",
+      "strength": 1.0
+    },
+    {
+      "t": 11.019,
+      "kind": "hat",
+      "strength": 0.95
+    },
+    {
+      "t": 11.264,
+      "kind": "hat",
+      "strength": 1.0
+    },
+    {
+      "t": 11.52,
+      "kind": "hat",
+      "strength": 1.0
+    },
+    {
+      "t": 11.765,
+      "kind": "hat",
+      "strength": 0.52
+    }
+  ]
+}

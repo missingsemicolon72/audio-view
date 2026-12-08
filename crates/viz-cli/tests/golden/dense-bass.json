@@ -1,0 +1,138 @@
+{
+  "preset": "dense-bass",
+  "seconds": 12.0,
+  "bpm": 120.0,
+  "frames": 718,
+  "silentFrames": 0,
+  "bandMeans": [
+    0.49,
+    0.482,
+    0.499,
+    0.493,
+    0.5,
+    0.5
+  ],
+  "rmsDbfsMean": -10.9,
+  "events": [
+    {
+      "t": 0.085,
+      "kind": "kick",
+      "strength": 0.5
+    },
+    {
+      "t": 0.533,
+      "kind": "kick",
+      "strength": 0.44
+    },
+    {
+      "t": 1.035,
+      "kind": "kick",
+      "strength": 0.38
+    },
+    {
+      "t": 1.536,
+      "kind": "kick",
+      "strength": 0.47
+    },
+    {
+      "t": 2.027,
+      "kind": "kick",
+      "strength": 0.36
+    },
+    {
+      "t": 2.528,
+      "kind": "kick",
+      "strength": 0.43
+    },
+    {
+      "t": 3.019,
+      "kind": "kick",
+      "strength": 0.72
+    },
+    {
+      "t": 3.531,
+      "kind": "kick",
+      "strength": 0.36
+    },
+    {
+      "t": 4.032,
+      "kind": "kick",
+      "strength": 0.59
+    },
+    {
+      "t": 4.533,
+      "kind": "kick",
+      "strength": 0.41
+    },
+    {
+      "t": 5.035,
+      "kind": "kick",
+      "strength": 0.38
+    },
+    {
+      "t": 5.536,
+      "kind": "kick",
+      "strength": 0.48
+    },
+    {
+      "t": 6.027,
+      "kind": "kick",
+      "strength": 0.34
+    },
+    {
+      "t": 6.528,
+      "kind": "kick",
+      "strength": 0.42
+    },
+    {
+      "t": 7.019,
+      "kind": "kick",
+      "strength": 0.8
+    },
+    {
+      "t": 7.531,
+      "kind": "kick",
+      "strength": 0.43
+    },
+    {
+      "t": 8.032,
+      "kind": "kick",
+      "strength": 0.6
+    },
+    {
+      "t": 8.533,
+      "kind": "kick",
+      "strength": 0.42
+    },
+    {
+      "t": 9.035,
+      "kind": "kick",
+      "strength": 0.39
+    },
+    {
+      "t": 9.536,
+      "kind": "kick",
+      "strength": 0.48
+    },
+    {
+      "t": 10.027,
+      "kind": "kick",
+      "strength": 0.35
+    },
+    {
+      "t": 10.528,
+      "kind": "kick",
+      "strength": 0.42
+    },
+    {
+      "t": 11.019,
+      "kind": "kick",
+      "strength": 0.72
+    },
+    {
+      "t": 11.52,
+      "kind": "kick",
+      "strength": 0.81
+    }
+  ]
+}

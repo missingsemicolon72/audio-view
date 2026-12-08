@@ -386,8 +386,9 @@ npm --prefix ui run format                       # Prettier over ui/ and scripts
 npm --prefix ui run licenses                     # npm licence check against the section 9 allowlist
 node scripts/check-tracked-files.mjs             # G6 guard: no stray audio, video or dumps
 node --test "scripts/**/*.test.mjs"              # tests for the G6 guard
-cargo run -p viz-cli -- synth <preset> --out out/x.wav
-cargo run -p viz-cli -- analyze <file> --out out/features.json
+cargo run -p viz-cli -- synth <preset> --out out/x.wav [--seconds 12 --bpm 120 --truth out/x.truth.json]   # presets: see `synth --help`
+cargo run -p viz-cli -- analyze <file> --out out/features.json   # any WAV; writes features only, never audio (G1)
+UPDATE_GOLDEN=1 cargo test -p viz-cli --test golden   # regenerate crates/viz-cli/tests/golden after a deliberate analysis change; review the diff and log it in docs/tuning-log.md (G10)
 cargo run -p viz-cli -- eval local-corpus/ --report out/eval.md
 npm --prefix ui run frames -- --features out/features.json --out out/frames   # Playwright frame capture
 ```
