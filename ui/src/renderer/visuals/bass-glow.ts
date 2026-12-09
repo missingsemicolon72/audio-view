@@ -9,7 +9,7 @@ import { BASS_GLOW_PARAMS, BassGlowModel } from "./bass-glow-model";
 const COLOR_LOW: readonly [number, number, number] = [0.35, 0.15, 1.0];
 const COLOR_HIGH: readonly [number, number, number] = [1.0, 0.3, 0.65];
 
-/** The M1 bass-reactive visual (§7.1, visual 1). */
+/** The bass-reactive visual (§7.1, visual 1): kick pulses over a swell with the bass. */
 export function createBassGlow(): Visual {
   const model = new BassGlowModel();
   let program: WebGLProgram | null = null;
@@ -41,9 +41,9 @@ export function createBassGlow(): Visual {
       width = w;
       height = h;
     },
-    update(dt, nowS, frame) {
+    update(_dt, nowS, semantics) {
       timeS = nowS;
-      model.update(dt, nowS, frame);
+      model.update(nowS, semantics);
     },
     render(gl) {
       gl.clear(gl.COLOR_BUFFER_BIT);

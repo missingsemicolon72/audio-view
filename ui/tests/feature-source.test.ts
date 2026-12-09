@@ -17,7 +17,7 @@ function fill(buffer: JitterBuffer, count: number, delay: (seq: number) => numbe
   }
 }
 
-const options = { capacity: 64, holdMs: 15, staleMs: 250 };
+const options = { capacity: 64, holdMs: 15, staleMs: 250, carryMs: 100 };
 
 describe("JitterBuffer", () => {
   it("shows nothing before the first frame", () => {
@@ -55,6 +55,98 @@ describe("JitterBuffer", () => {
     const lastShowable = 1005 + 9 * PERIOD_MS + 15;
     expect(b.frameAt(lastShowable + 200)?.seq).toBe(9);
     expect(b.frameAt(lastShowable + 300)).toBeNull();
+  });
+});
+
+describe("JitterBuffer event carry", () => {
+  /** Frames 0-39, captured 5 ms before arrival, with the given events on some of them. */
+  function withEvents(events: Record<number, Partial<FeatureFrame>>): JitterBuffer {
+    const b = new JitterBuffer(options);
+    for (let seq = 0; seq < 40; seq++) {
+      b.push({ ...frame(seq), ...events[seq] }, 1000 + seq * PERIOD_MS + 5);
+    }
+    return b;
+  }
+  const hit = (
+    strength: number,
+    band: number,
+    kind: "kick" | "snare" | "hat",
+  ): Partial<FeatureFrame> => ({
+    bandOnset: Array.from({ length: 6 }, (_, i) => (i === band ? strength : 0)),
+    onset: { strength, kick: kind === "kick", snare: kind === "snare", hat: kind === "hat" },
+  });
+  /** Page time at which frame `seq` becomes showable (0.5 ms of margin for rounding). */
+  const at = (seq: number): number => 1005.5 + seq * PERIOD_MS + 15;
+
+  it("carries the events of a skipped frame onto the next one shown", () => {
+    const b = withEvents({ 10: hit(0.8, 1, "kick") });
+    expect(b.frameAt(at(9))?.onset.kick).toBe(false);
+    const shown = b.frameAt(at(11));
+    expect(shown?.seq).toBe(11);
+    expect(shown?.onset).toEqual({ strength: 0.8, kick: true, snare: false, hat: false });
+    expect(shown?.bandOnset[1]).toBe(0.8);
+    // Only the copy shown has it: the stored frames are not changed.
+    expect(b.frameAt(at(12))?.onset.kick).toBe(false);
+  });
+
+  it("merges several skipped frames the way the engine thins frames", () => {
+    const b = withEvents({
+      10: hit(0.4, 1, "kick"),
+      11: hit(0.9, 5, "hat"),
+      12: { ...hit(0.5, 3, "snare") },
+      13: hit(0.7, 1, "kick"),
+    });
+    b.frameAt(at(9));
+    const shown = b.frameAt(at(14));
+    expect(shown?.onset).toEqual({ strength: 0.9, kick: true, snare: true, hat: true });
+    expect(shown?.bandOnset).toEqual([0, 0.7, 0, 0.5, 0, 0.9]);
+    // The frame's own events are kept too.
+    const own = withEvents({ 10: hit(0.3, 0, "kick"), 12: hit(0.6, 5, "hat") });
+    own.frameAt(at(9));
+    expect(own.frameAt(at(12))?.onset).toMatchObject({ kick: true, hat: true, strength: 0.6 });
+  });
+
+  it("hands a frame that is shown again back as it was, with nothing added", () => {
+    const b = withEvents({ 10: hit(0.8, 1, "kick") });
+    const first = b.frameAt(at(10));
+    const again = b.frameAt(at(10) + 4);
+    expect(again).toBe(first);
+    expect(again?.seq).toBe(10);
+  });
+
+  it("does not copy a frame when nothing was skipped or the skipped frames were quiet", () => {
+    const b = withEvents({ 20: hit(0.8, 1, "kick") });
+    const nine = b.frameAt(at(9));
+    expect(b.frameAt(at(10))).not.toBe(nine);
+    // Frames 11-14 were skipped but had no events: the next frame is handed out itself.
+    const fifteen = b.frameAt(at(15));
+    expect(fifteen?.onset.kick).toBe(false);
+    expect(fifteen?.seq).toBe(15);
+    expect(b.frameAt(at(15))).toBe(fifteen);
+  });
+
+  it("leaves out hits older than the carry window, such as after a pause", () => {
+    const b = withEvents({ 10: hit(0.8, 1, "kick"), 25: hit(0.5, 1, "kick") });
+    b.frameAt(at(9));
+    // Frame 10 is 20 frames (333 ms) behind frame 30, so it is dropped; 25 is 83 ms behind.
+    const shown = b.frameAt(at(30));
+    expect(shown?.onset.kick).toBe(true);
+    expect(shown?.onset.strength).toBe(0.5);
+    const late = withEvents({ 10: hit(0.8, 1, "kick") });
+    late.frameAt(at(9));
+    expect(late.frameAt(at(30))?.onset.kick).toBe(false);
+  });
+
+  it("does not replay events when the visual delay is raised and the picture steps back", () => {
+    const b = withEvents({ 10: hit(0.8, 1, "kick") });
+    b.frameAt(at(20));
+    b.delayMs = 5 * PERIOD_MS;
+    const back = b.frameAt(at(20));
+    expect(back?.seq).toBe(15);
+    expect(back?.onset.kick).toBe(false);
+    b.delayMs = 0;
+    // And going forward again skips 16-19, which have no events.
+    expect(b.frameAt(at(20))?.onset.kick).toBe(false);
   });
 });
 

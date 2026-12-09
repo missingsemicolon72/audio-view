@@ -1,30 +1,36 @@
-import type { FeatureFrame } from "../../shared/FeatureFrame";
-import { follow } from "../envelope";
+import type { SemanticValues } from "../semantics";
 import { SafetyLimiter } from "../safety-limiter";
 import { defaults, type ParamSpec } from "../visual";
 
 /** Tunables of the bass glow (G10); see docs/tuning-log.md. */
 export const BASS_GLOW_PARAMS = [
-  // Bands are relative to their own long-term level since M2 (AGC): 0.5 is typical, so a
-  // steady bass is dark and only louder-than-usual bass lights the glow.
+  // The body: a swell with bass that is louder than usual. Bass arrives relative to its own
+  // long-term level (AGC), so 0.5 is usual and a steady bass adds nothing; only a bass louder
+  // than that lights the body.
   {
-    key: "bassFloor",
-    label: "Bass floor",
-    unit: "relative band level 0-1 (0.5 = typical)",
+    key: "bodyFloor",
+    label: "Body starts at",
+    unit: "relative bass level 0-1 (0.5 = usual)",
     min: 0,
     max: 1,
     default: 0.5,
   },
   {
-    key: "bassCeiling",
-    label: "Bass ceiling",
-    unit: "relative band level 0-1 (0.5 = typical)",
+    key: "bodyCeiling",
+    label: "Body full at",
+    unit: "relative bass level 0-1 (0.5 = usual)",
     min: 0,
     max: 1,
-    default: 0.9,
+    default: 1,
   },
-  { key: "attackMs", label: "Attack", unit: "ms", min: 0, max: 200, default: 15 },
-  { key: "releaseMs", label: "Release", unit: "ms", min: 10, max: 2000, default: 180 },
+  {
+    key: "bodyWeight",
+    label: "Body glow",
+    unit: "glow 0-1 at full body",
+    min: 0,
+    max: 1,
+    default: 0.5,
+  },
   { key: "maxAlpha", label: "Opacity", unit: "0-1", min: 0, max: 1, default: 0.7 },
   {
     key: "height",
@@ -47,16 +53,18 @@ export const BASS_GLOW_PARAMS = [
 
 export type BassGlowParams = Record<(typeof BASS_GLOW_PARAMS)[number]["key"], number>;
 
-/** Below this the glow counts as off and is set to exactly 0, so silence draws nothing.
- * At the default opacity it is under half a step of an 8-bit colour channel. */
-const OFF_BELOW = 0.002;
 /** Smallest floor-to-ceiling range, so a mis-set range cannot divide by zero. */
 const MIN_RANGE = 0.01;
 
-/** The non-GL part of the bass glow: bass level in, limited glow (0-1) out. */
+/**
+ * The non-GL part of the bass glow: Semantics in, limited glow (0-1) out. The kick pulse
+ * (`punch`) lands each hit, the body follows the bass level, and the two combine so that a
+ * pulse lifts the glow by its share of what is left up to full: loud bass leaves less room, so
+ * it cannot pin the glow flat, and a hit still shows on top of it.
+ */
 export class BassGlowModel {
+  private body = 0;
   private drive = 0;
-  private envelope = 0;
   private glow = 0;
 
   constructor(
@@ -64,21 +72,15 @@ export class BassGlowModel {
     private readonly limiter: SafetyLimiter = new SafetyLimiter(),
   ) {}
 
-  /** Advances by `dt` seconds and returns the glow to draw, 0 to 1. */
-  update(dt: number, timeS: number, frame: FeatureFrame | null): number {
+  /** Returns the glow to draw, 0 to 1, for the semantics at page time `timeS`. */
+  update(timeS: number, semantics: SemanticValues): number {
     const p = this.params;
-    let target = 0;
-    if (frame !== null && !frame.level.silent) {
-      // Kick fundamentals sit on the sub/bass border (40-100 Hz), so take the louder band.
-      const bass = Math.max(frame.bands[0] ?? 0, frame.bands[1] ?? 0);
-      const range = Math.max(p.bassCeiling - p.bassFloor, MIN_RANGE);
-      target = Math.min(1, Math.max(0, (bass - p.bassFloor) / range));
-    }
-    this.drive = target;
-    this.envelope = follow(this.envelope, target, dt, p.attackMs / 1000, p.releaseMs / 1000);
-    if (this.envelope < OFF_BELOW) this.envelope = 0;
+    const range = Math.max(p.bodyCeiling - p.bodyFloor, MIN_RANGE);
+    const swell = Math.min(1, Math.max(0, (semantics.bass - p.bodyFloor) / range));
+    this.body = swell * p.bodyWeight;
+    this.drive = 1 - (1 - this.body) * (1 - semantics.punch);
     // Large-area brightness always goes through the limiter (G15).
-    this.glow = this.limiter.limit(timeS, this.envelope);
+    this.glow = this.limiter.limit(timeS, this.drive);
     return this.glow;
   }
 
@@ -86,10 +88,11 @@ export class BassGlowModel {
     return this.glow;
   }
 
+  /** `drive` is the glow asked for, `glow` the glow after the safety limiter. */
   status(): Readonly<Record<string, number>> {
     return {
+      body: this.body,
       drive: this.drive,
-      env: this.envelope,
       glow: this.glow,
       flashes: this.limiter.flashesInWindow(),
       held: this.limiter.heldFrames(),

@@ -121,6 +121,17 @@ export interface HudDelay {
   ageMs: number | null;
 }
 
+/** The HUD line with what the Semantics layer (§7.1) hands to the visuals. */
+export function semanticsLine(s: {
+  bass: number;
+  punch: number;
+  snareHit: number;
+  hat: number;
+}): string {
+  const f = (value: number): string => value.toFixed(2);
+  return `feel: bass ${f(s.bass)} | punch ${f(s.punch)} | snare ${f(s.snareHit)} | hat ${f(s.hat)}`;
+}
+
 /** The HUD line counting the drum events (§6.3) that have reached the page. */
 export function eventsLine(counts: { kick: number; snare: number; hat: number }): string {
   return `events: kick ${counts.kick} | snare ${counts.snare} | hat ${counts.hat}`;

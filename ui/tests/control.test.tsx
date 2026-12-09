@@ -96,7 +96,7 @@ describe("visual delay in the jitter buffer", () => {
   it("makes the shown frame older by exactly the delay", () => {
     const period = 1000 / 60;
     const frame = (seq: number): FeatureFrame => makeFrame({ t: (seq * period) / 1000, seq });
-    const buffer = new JitterBuffer({ capacity: 64, holdMs: 15, staleMs: 250 });
+    const buffer = new JitterBuffer({ capacity: 64, holdMs: 15, staleMs: 250, carryMs: 100 });
     for (let seq = 0; seq < 60; seq++) buffer.push(frame(seq), 1000 + seq * period + 4);
     const meanAge = (): number => {
       let sum = 0;

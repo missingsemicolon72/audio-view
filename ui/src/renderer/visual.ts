@@ -1,4 +1,5 @@
 import type { FeatureFrame } from "../shared/FeatureFrame";
+import type { SemanticValues } from "./semantics";
 
 /** One tunable of a visual (G10), as the control window will offer it. */
 export interface ParamSpec<K extends string = string> {
@@ -17,8 +18,8 @@ export function defaults<K extends string>(specs: readonly ParamSpec<K>[]): Reco
 }
 
 /**
- * A renderer visual (CLAUDE.md §7.1). In M1 visuals read FeatureFrames directly; from M2 the
- * Semantics layer sits in between.
+ * A renderer visual (CLAUDE.md §7.1). Visuals read the Semantics values; the raw frame is there
+ * only for classic spectrum and scope visuals.
  */
 export interface Visual {
   readonly name: string;
@@ -29,9 +30,10 @@ export interface Visual {
   /**
    * @param dt seconds since the previous update (frame-rate independence)
    * @param timeS page time, seconds, monotonic
-   * @param frame the frame to show, or null when there is none (treated as silence)
+   * @param semantics the smoothed values for this moment (§7.1)
+   * @param frame the frame being shown, or null when there is none (treated as silence)
    */
-  update(dt: number, timeS: number, frame: FeatureFrame | null): void;
+  update(dt: number, timeS: number, semantics: SemanticValues, frame: FeatureFrame | null): void;
   render(gl: WebGL2RenderingContext): void;
   dispose(gl: WebGL2RenderingContext): void;
   /** Named numbers for the HUD, the run report and the pixel probe. */

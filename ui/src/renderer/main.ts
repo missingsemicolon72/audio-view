@@ -7,7 +7,14 @@ import { startFeatureStream, type FeatureStream } from "./feature-stream";
 import { FrameStats } from "./frame-stats";
 import { createGlContext, fitCanvas } from "./gl";
 import { createHud } from "./hud";
-import { calibrationLine, delayLine, eventsLine, levelLine, truncate } from "./hud-model";
+import {
+  calibrationLine,
+  delayLine,
+  eventsLine,
+  levelLine,
+  semanticsLine,
+  truncate,
+} from "./hud-model";
 import type { IpcSummary } from "./ipc-stats";
 import { startIpcTest, type IpcTestRun } from "./ipc-test";
 import {
@@ -24,6 +31,7 @@ import {
   type SourceKind,
 } from "./overlay-state";
 import { PixelProbe, summarizeProbe } from "./pixel-probe";
+import { Semantics } from "./semantics";
 import { composeSnapshot, saveSnapshot, SnapshotPlan } from "./snapshot";
 import { kickTimeline, kickTimelineDuration } from "./timeline";
 import type { Visual } from "./visual";
@@ -46,7 +54,7 @@ document.title = APP_NAME;
 
 /** False when the page runs in a plain browser (npm run dev) instead of the Tauri shell. */
 const inTauri = "__TAURI_INTERNALS__" in window;
-const TITLE = `${APP_NAME} overlay (M1 dev)`;
+const TITLE = `${APP_NAME} overlay (M2 dev)`;
 
 function createVisual(mode: RenderMode): Visual {
   switch (mode) {
@@ -153,6 +161,7 @@ async function start(): Promise<void> {
   const renderLabel = `${visual.name} @ ${Math.round(scale * 100)}%`;
 
   const stats = new FrameStats();
+  const semantics = new Semantics();
   let previousFrameMs: number | null = null;
   let lastReportMs = 0;
   let lastSlowLinesMs = Number.NEGATIVE_INFINITY;
@@ -260,6 +269,7 @@ async function start(): Promise<void> {
       ...(slowLines.source === null ? [] : [slowLines.source]),
       ...(stream === null ? [] : [eventsLine(stream.onsetCounts())]),
       levelLine(shown),
+      semanticsLine(semantics.values()),
       delayLine(delay),
       ...(calibration === null ? [] : [calibrationLine(calibration)]),
       statusLine(visual),
@@ -280,7 +290,7 @@ async function start(): Promise<void> {
     }
     const dt = previousFrameMs === null ? 0 : Math.min(MAX_DT_S, (nowMs - previousFrameMs) / 1000);
     const shown = source?.frameAt(nowMs) ?? null;
-    visual.update(dt, nowMs / 1000, shown);
+    visual.update(dt, nowMs / 1000, semantics.update(dt, shown), shown);
     visual.render(gl);
     if (buffer !== null && shown !== null) {
       const age = buffer.ageMs(shown, nowMs);

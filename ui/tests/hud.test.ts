@@ -11,6 +11,7 @@ import {
   hudLayout,
   levelLine,
   meterFraction,
+  semanticsLine,
   truncate,
 } from "../src/renderer/hud-model";
 import { SnapshotPlan } from "../src/renderer/snapshot";
@@ -104,6 +105,12 @@ describe("hud text", () => {
     expect(eventsLine({ kick: 12, snare: 3, hat: 40 })).toBe("events: kick 12 | snare 3 | hat 40");
   });
 
+  it("shows what the Semantics layer hands to the visuals", () => {
+    expect(semanticsLine({ bass: 0.5, punch: 0.834, snareHit: 0, hat: 1 })).toBe(
+      "feel: bass 0.50 | punch 0.83 | snare 0.00 | hat 1.00",
+    );
+  });
+
   it("says clearly when the audible calibration is on", () => {
     expect(calibrationLine({ periodS: 1, amplitude: 0.08 })).toBe(
       "CALIBRATING: thump every 1 s (peak 0.08)",
@@ -182,7 +189,7 @@ describe("SnapshotPlan", () => {
 
 describe("JitterBuffer.ageMs", () => {
   it("measures how long ago the engine captured a frame, on the page clock", () => {
-    const b = new JitterBuffer({ capacity: 8, holdMs: 15, staleMs: 250 });
+    const b = new JitterBuffer({ capacity: 8, holdMs: 15, staleMs: 250, carryMs: 100 });
     const f = frame({ t: 2 });
     expect(b.ageMs(f, 5000)).toBeNull();
     b.push(f, 2007); // delivered 7 ms after capture: the fastest delivery
