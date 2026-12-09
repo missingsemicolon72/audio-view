@@ -33,8 +33,8 @@ jobs:
       # G6: fail fast if any audio, video or dump file is tracked.
       - name: G6 guard
         run: node scripts/check-tracked-files.mjs
-      - name: Script tests (G6 guard, npm licence policy)
-        run: node --test "scripts/**/*.test.mjs"
+      - name: Script tests (G6 guard, npm licence policy, frame harness helpers)
+        run: node --test "scripts/**/*.test.mjs" "ui/scripts/**/*.test.mjs"
 
       - name: npm ci
         run: npm --prefix ui ci

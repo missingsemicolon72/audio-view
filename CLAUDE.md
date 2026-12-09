@@ -169,7 +169,9 @@ ui/
   src/renderer/            # WebGL2 framework + visuals + Semantics + SafetyLimiter + FeatureSource (live | timeline)
   src/control/             # React control window
   src/shared/              # Generated TS types (from Rust via ts-rs)
-  tests/                   # Vitest unit tests + Playwright frame-capture harness
+  tests/                   # Vitest unit tests
+  scripts/                 # Node: frame harness runner (Playwright driving Edge) and its tests
+                           # (the page side is src/renderer/harness*.ts, loaded only with ?harness)
 docs/
   decisions/               # ADRs
   spikes/                  # Spike reports (S1–S3)
@@ -385,12 +387,12 @@ npm --prefix ui run build                        # production bundle into ui/dis
 npm --prefix ui run format                       # Prettier over ui/ and scripts/ (format:check only verifies)
 npm --prefix ui run licenses                     # npm licence check against the section 9 allowlist
 node scripts/check-tracked-files.mjs             # G6 guard: no stray audio, video or dumps
-node --test "scripts/**/*.test.mjs"              # tests for the G6 guard
+node --test "scripts/**/*.test.mjs" "ui/scripts/**/*.test.mjs"   # tests for the G6 guard, licence policy and frame harness helpers
 cargo run -p viz-cli -- synth <preset> --out out/x.wav [--seconds 12 --bpm 120 --truth out/x.truth.json]   # presets: see `synth --help`
 cargo run -p viz-cli -- analyze <file> --out out/features.json   # any WAV; writes features only, never audio (G1)
 UPDATE_GOLDEN=1 cargo test -p viz-cli --test golden   # regenerate crates/viz-cli/tests/golden after a deliberate analysis change; review the diff and log it in docs/tuning-log.md (G10)
 cargo run -p viz-cli -- eval local-corpus/ --report out/eval.md
-npm --prefix ui run frames -- --features out/features.json --out out/frames   # Playwright frame capture
+npm --prefix ui run frames -- --features out/features.json --out out/frames   # steps the real renderer page in headless Edge through an analyze file: frame PNGs, sheet.png, trace.png, trace.json, summary.json (--help lists --every, --from, --to, --size, --hud)
 ```
 
 ---

@@ -54,6 +54,11 @@ document.title = APP_NAME;
 
 /** False when the page runs in a plain browser (npm run dev) instead of the Tauri shell. */
 const inTauri = "__TAURI_INTERNALS__" in window;
+const pageParams = new URLSearchParams(window.location.search);
+/** `?harness` in a plain browser: the frame harness (`npm run frames`, harness.ts) steps the
+ * render loop by hand with frames of its own, instead of the animation loop. `&hud=off` hides
+ * the HUD. */
+const harnessMode = !inTauri && pageParams.has("harness");
 const TITLE = `${APP_NAME} overlay (M2 dev)`;
 
 function createVisual(mode: RenderMode): Visual {
@@ -95,6 +100,7 @@ async function start(): Promise<void> {
   const canvas = document.createElement("canvas");
   canvas.id = "overlay-canvas";
   app.prepend(canvas);
+  if (harnessMode) document.documentElement.dataset.harness = "";
 
   let hudChanges = 0;
   const setHud = (visible: boolean): void => {
@@ -146,6 +152,7 @@ async function start(): Promise<void> {
     window.addEventListener("keydown", (event) => {
       if (event.key.toLowerCase() === BROWSER_HUD_KEY) setHud(!hud.isVisible());
     });
+    if (harnessMode && pageParams.get("hud") === "off") hud.setVisible(false);
   }
 
   const visual = createVisual(mode);
@@ -155,6 +162,7 @@ async function start(): Promise<void> {
     visual.init(context.gl);
   } catch (error) {
     hud.draw({ lines: [TITLE, `FAILED: ${String(error)}`], frame: null });
+    if (harnessMode) Reflect.set(window, "__audioviewHarnessError", String(error));
     return;
   }
   const { gl, info: glInfo } = context;
@@ -170,6 +178,9 @@ async function start(): Promise<void> {
   let stream: FeatureStream | null = null;
   let streamError: string | null = null;
   let source: FeatureSource | null = null;
+  /** The frame the last picture showed, and what the harness says its frames are. */
+  let lastShown: FeatureFrame | null = null;
+  let harnessLabel: string | null = null;
   const snapshotResults: SnapshotResult[] = [];
   /** Sum and count of the shown frames' ages, per visual delay setting: shows the slider
    * really moves the picture (the mean age grows by the delay). */
@@ -233,9 +244,14 @@ async function start(): Promise<void> {
   const refreshSlowLines = (): void => {
     const s = stats.summary();
     slowLines = {
-      stats: `${s.fps.toFixed(1)} fps | frame p95 ${s.intervalMs.p95.toFixed(1)} ms | js ${s.jsMs.mean.toFixed(2)} ms`,
-      source:
-        stream !== null
+      // The harness shows its own fixed text here: timings would make its pictures differ
+      // from run to run.
+      stats:
+        harnessLabel ??
+        `${s.fps.toFixed(1)} fps | frame p95 ${s.intervalMs.p95.toFixed(1)} ms | js ${s.jsMs.mean.toFixed(2)} ms`,
+      source: harnessMode
+        ? null
+        : stream !== null
           ? streamLine(stream)
           : streamError !== null
             ? `audio: FAILED: ${streamError}`
@@ -290,6 +306,7 @@ async function start(): Promise<void> {
     }
     const dt = previousFrameMs === null ? 0 : Math.min(MAX_DT_S, (nowMs - previousFrameMs) / 1000);
     const shown = source?.frameAt(nowMs) ?? null;
+    lastShown = shown;
     visual.update(dt, nowMs / 1000, semantics.update(dt, shown), shown);
     visual.render(gl);
     if (buffer !== null && shown !== null) {
@@ -329,8 +346,26 @@ async function start(): Promise<void> {
       lastReportMs = nowMs;
       report(nowMs);
     }
-    requestAnimationFrame(frame);
+    if (!harnessMode) requestAnimationFrame(frame);
   };
+
+  if (harnessMode) {
+    // Frames of the harness's own, stepped by hand: no animation loop, no timeline, no stream.
+    const { installHarness } = await import("./harness");
+    installHarness({
+      canvas,
+      gl,
+      draw: frame,
+      shown: () => lastShown,
+      semantics: () => semantics.values(),
+      visualStatus: () => visual.status(),
+      setSource: (newSource, label) => {
+        source = newSource;
+        harnessLabel = label;
+      },
+    });
+    return;
+  }
   requestAnimationFrame(frame);
 
   // Started after the render loop, so they run under the normal rendering load. The S3 test

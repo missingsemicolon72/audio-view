@@ -6,6 +6,13 @@ body {
   background: transparent;
 }
 
+/* The frame harness (`?harness`, harness.ts) shows the glow over a dark stand-in for the
+   desktop, the same colour as in the snapshots (snapshot.ts). */
+html[data-harness],
+html[data-harness] body {
+  background: #1b1b1f;
+}
+
 #app {
   position: fixed;
   inset: 0;

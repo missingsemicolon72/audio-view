@@ -55,6 +55,7 @@ All in `ui/`. Everything below is dev-only (does not ship) except `@tauri-apps/a
 | react | 19.3.1 | MIT | Control window UI (the renderer window has no framework, §3); **ships in the control page bundle** | Locked decision (§3) | 2026-12-04, check-npm-licenses |
 | react-dom | 19.3.1 | MIT | Mounts React in the control window; `react-dom/server` is also used by the control tests | Part of React | 2026-12-04, check-npm-licenses |
 | @types/react | 19.3.3 | MIT | Types for React (dev only) | `strict` TypeScript (§14) | 2026-12-04, check-npm-licenses |
+| playwright-core | 1.65.1 (published 2026-11-13) | Apache-2.0 | Frame harness (`npm run frames`, dev only): drives the already installed Microsoft Edge to step the renderer page and take pictures of it. `-core` has no dependencies and no install step, so nothing is downloaded; the full `playwright` package would add browser downloads | Owner approved Playwright with Edge (M2 start); `-core` is the part that is needed | 2026-12-09, check-npm-licenses |
 | @types/react-dom | 19.3.0 | MIT | Types for React DOM (dev only) | `strict` TypeScript (§14) | 2026-12-04, check-npm-licenses |
 
 `@vitejs/plugin-react` is deliberately not used: Vite compiles JSX itself from `"jsx": "react-jsx"` in `tsconfig.json`, and the plugin's dev-mode inline preamble script would need `'unsafe-inline'` in the dev CSP. The cost is no React fast refresh (a full reload instead).

@@ -22,6 +22,13 @@ export default defineConfig(
     extends: [tseslint.configs.disableTypeChecked],
     languageOptions: { globals: globals.node },
   },
+  {
+    // Node scripts (the frame harness runner and its tests): untyped JS that runs in Node,
+    // but the page it drives is a browser, so `window` stays known inside page.evaluate.
+    files: ["scripts/**/*.mjs"],
+    extends: [tseslint.configs.disableTypeChecked],
+    languageOptions: { globals: { ...globals.node, window: "readonly" } },
+  },
   // Must stay last: turns off style rules that would fight Prettier.
   prettier,
 );
