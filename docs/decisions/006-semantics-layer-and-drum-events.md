@@ -24,3 +24,13 @@ The events are flags on one frame. The engine already makes sure thinning from 9
 - `TimelineSource` (plain-browser dev mode and the Playwright harness) does not carry events: the harness must step at least as fast as the frames (60 Hz), or events on skipped frames are lost.
 - Moving the visual delay slider replays or skips a few frames of events around the change. Not worth special handling.
 - The pulse heights and fades (`pulseMin` 0.6, 150 / 120 / 60 ms) are starting points, logged in `docs/tuning-log.md` and to be judged by ear (G11).
+
+## Update 2026-12-14: `punch` follows low-end hits, not only kicks
+
+The first listening run (Laung Gawacha, docs/listening-tests.md) gave inconsistent flashes: wrong counts, hits missed, flashes on bass notes. Analysing the same track offline (`viz-cli analyze` on the mp3, then the frame harness) showed why. The track has a regular bass hit every 0.3 s or so, but the kick rule (an onset in the bass bands with a steep spectral tilt, tuned on synthetic drums) called only 191 kicks, none at all in 60 to 73 s, while the bass bands fired 782 onsets; 451 of the 591 that were not kicks were bass-only (no onset in any higher band) and as strong as the kicks. The glow followed those hits only through the slow body swell, as ragged sawteeth.
+
+- `punch` now starts on a **low-end hit** (`lowEndHit` in `semantics.ts`): an onset in the sub or bass band that is a kick, or stands alone with no onset in a higher band. That takes in kicks, bass notes and 808s, and leaves out claps and snares that splash into the bass band. A dead time of 100 ms (`punchRefractoryMs`) makes the two band onsets of one kick (about 55 ms apart) one hit.
+- The body swell now tops out at 0.2 glow (`bodyWeight`, was 0.5): the pulses carry the hits, and a big body made the safety limiter hold more.
+- `snareHit` and `hat` still follow the analyzer's `snare` and `hat` events.
+
+On that track the glow now starts 492 pulses (was 190) and 361 of them reach 0.6 or more (was 160). About a quarter still do not: the track has up to 4 hits a second and the SafetyLimiter (at most 3 flashes a second) holds the glow flat when its budget is spent. That is by design (ADR 004). Making the dropouts musical, by showing the strongest hits and softening the rest, needs the beat (M4); a limiter judged on measured luminance is M5 (docs/ideas.md).

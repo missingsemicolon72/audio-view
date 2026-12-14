@@ -131,9 +131,9 @@ const summary = {
   frames: 718,
   seconds: 11.98,
   silentFrames: 234,
-  events: { kick: 24, snare: 0, hat: 0 },
-  kickGlow: { count: 24, min: 0.96, median: 1, max: 1 },
-  kicksNotShown: 0,
+  events: { kick: 24, hit: 24, snare: 0, hat: 0 },
+  hitGlow: { count: 24, min: 0.96, median: 1, max: 1 },
+  hitsNotShown: 0,
   valleyGlow: { count: 23, min: 0.03, median: 0.03, max: 0.04 },
   glow: { mean: 0.47, max: 1, fractionAbove90: 0.09 },
   settledSilentFrames: 100,
@@ -146,7 +146,7 @@ const summary = {
 test("summaryLines reports a good run with OK on every check", () => {
   const text = summaryLines(summary).join("\n");
   assert.match(text, /718 frames over 12\.0 s, 234 of them silent/);
-  assert.match(text, /OK\s+kicks that lit the glow \(at least 0\.6\): 24 of 24/);
+  assert.match(text, /OK\s+low-end pulses that lit the glow \(at least 0\.6\): 24 of 24/);
   assert.match(text, /OK\s+drawn alpha after 2 s of silence: max 0\.0000/);
   assert.match(text, /OK\s+the picture follows the glow: correlation 0\.990/);
   assert.doesNotMatch(text, /CHECK/);
@@ -155,7 +155,7 @@ test("summaryLines reports a good run with OK on every check", () => {
 test("summaryLines flags what needs a look", () => {
   const worse = {
     ...summary,
-    kicksNotShown: 3,
+    hitsNotShown: 3,
     settledSilentMaxAlpha: 0.02,
     idleMaxAlpha: 0.01,
     glowToAlpha: 0.2,
@@ -163,13 +163,13 @@ test("summaryLines flags what needs a look", () => {
   const lines = summaryLines(worse);
   assert.equal(lines.filter((l) => l.startsWith("CHECK")).length, 4);
   assert.match(lines.join("\n"), /21 of 24/);
-  // Unseen kicks are explained when the safety limiter was holding the glow back.
+  // Unseen pulses are explained when the safety limiter was holding the glow back.
   assert.doesNotMatch(lines.join("\n"), /safety limiter held back/);
   const limited = summaryLines({
     ...worse,
     limiter: { heldFrames: 251, mostFlashes: 3 },
   }).join("\n");
-  assert.match(limited, /safety limiter held back 251 frames, which keeps kicks from showing/);
+  assert.match(limited, /safety limiter held back 251 frames, which keeps pulses from showing/);
   const noSilence = summaryLines({ ...summary, settledSilentFrames: 0 }).join("\n");
   assert.match(noSilence, /darkness was not checked/);
 });

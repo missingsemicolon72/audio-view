@@ -373,6 +373,7 @@ node scripts/make-placeholder-icon.mjs           # regenerate src-tauri/icons/ic
 cargo run -p viz-capture --example s2_capture -- --source system|pid:N|exe:NAME   # print capture levels only (G1)
 cargo run -p viz-capture --example s2_tone -- --seconds 5   # AUDIBLE test tone: warn the owner one message ahead
 cargo run -p viz-engine --example engine_monitor -- --seconds 20 [--pid N]   # live engine: frames/s, drops, restarts, latency, levels (G1)
+audioview.exe --flash-limiter off --auto-exit-seconds 300   # DEV TEST ONLY, owner-requested: draws the glow without the G15 flash limiter (the HUD says so on its first line; it always starts on otherwise). Fast beats then flash more than 3 times a second: the owner watches, quits with Ctrl+Alt+Shift+Q
 audioview.exe --calibrate [--click-amplitude 0.08] --auto-exit-seconds 90   # AUDIBLE thump once a second to set the visual delay by ear and eye: warn the owner one message ahead
 cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings

@@ -38,6 +38,11 @@ Usage: audioview [options]
   --pixel-probe                Dev check: read back the overlay's own pixels (never the
                                desktop) and put brightness statistics in the run report
   --hud <on|off>               Start with the debug HUD shown (default on) or hidden
+  --flash-limiter <on|off>     DEV TEST ONLY. The photosensitivity limiter (at most 3 flashes
+                               a second, guardrail G15) is on by default. `off` draws the glow
+                               without it for this run: the HUD says so on its first line, and
+                               the limiter keeps counting what it would have held back. Fast
+                               beats then flash more than 3 times a second. Never leave it off
   --snapshot-dir <path>        Dev check: save PNG pictures of the overlay's own canvases
                                (bass glow and HUD over a dark stand-in background, never the
                                desktop) into this folder
@@ -181,6 +186,9 @@ pub struct Args {
     pub pixel_probe: bool,
     /// Whether the debug HUD is shown at startup.
     pub hud: bool,
+    /// Whether the glow goes through the photosensitivity limiter (G15). Only a dev test turns
+    /// this off (`--flash-limiter off`); it is never persisted and always starts on.
+    pub flash_limiter: bool,
     /// Where the page may save pictures of its own canvases, if anywhere.
     pub snapshot_dir: Option<PathBuf>,
     /// Self-test interval for flipping the HUD, or `None` for never.
@@ -215,6 +223,7 @@ impl Default for Args {
             source: FrameSource::Live,
             pixel_probe: false,
             hud: true,
+            flash_limiter: true,
             snapshot_dir: None,
             toggle_hud_every: None,
             control: true,
@@ -366,6 +375,17 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Args, ArgsError>
             "--pixel-probe" => out.pixel_probe = true,
             "--hud" => {
                 out.hud = match value(&flag, rest.next())?.as_str() {
+                    "on" => true,
+                    "off" => false,
+                    other => {
+                        return Err(invalid(format!(
+                            "{flag}: expected on or off, got {other:?}"
+                        )));
+                    }
+                };
+            }
+            "--flash-limiter" => {
+                out.flash_limiter = match value(&flag, rest.next())?.as_str() {
                     "on" => true,
                     "off" => false,
                     other => {
@@ -657,6 +677,28 @@ mod tests {
         assert!(message(&["--hud", "maybe"]).contains("on or off"));
         assert!(message(&["--toggle-hud-every-seconds", "0"]).contains("at least 1"));
         assert!(message(&["--snapshot-dir"]).contains("needs a value"));
+    }
+
+    #[test]
+    fn the_flash_limiter_is_on_unless_a_dev_test_says_off() {
+        // G15: never off by default, and only an explicit value turns it off.
+        assert!(parse_strs(&[]).unwrap().flash_limiter);
+        assert!(Args::default().flash_limiter);
+        assert!(
+            parse_strs(&["--flash-limiter", "on"])
+                .unwrap()
+                .flash_limiter
+        );
+        assert!(
+            !parse_strs(&["--flash-limiter", "off"])
+                .unwrap()
+                .flash_limiter
+        );
+        assert!(message(&["--flash-limiter", "maybe"]).contains("on or off"));
+        assert!(message(&["--flash-limiter"]).contains("needs a value"));
+        // The last one given wins, as for the other on/off options.
+        let last = parse_strs(&["--flash-limiter", "off", "--flash-limiter", "on"]).unwrap();
+        assert!(last.flash_limiter);
     }
 
     #[test]

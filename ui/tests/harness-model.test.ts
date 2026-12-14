@@ -1,15 +1,19 @@
 import { describe, expect, it } from "vitest";
 import {
-  KICK_SHOWN_GLOW,
+  HIT_SHOWN_GLOW,
   SILENCE_SETTLE_FRAMES,
   STEP_EPSILON_S,
   captionOf,
+  heatColor,
+  niceStep,
   parseFrames,
   sheetLayout,
   stepTimeMs,
   summarizeTrace,
+  traceLayout,
   traceX,
   traceY,
+  windowRange,
   type TraceFrame,
   type TraceRow,
 } from "../src/renderer/harness-model";
@@ -58,7 +62,8 @@ describe("stepTimeMs", () => {
   });
 });
 
-/** A row of a quiet, loud-free trace; override what a test cares about. */
+/** A row of a quiet trace; override what a test cares about. A kick is a hit unless said
+ * otherwise. */
 function row(t: number, overrides: Partial<TraceRow> = {}): TraceRow {
   return {
     seq: Math.round(t * 60),
@@ -78,6 +83,7 @@ function row(t: number, overrides: Partial<TraceRow> = {}): TraceRow {
     flashes: 0,
     alpha: 0,
     ...overrides,
+    hit: overrides.hit ?? overrides.kick ?? false,
   };
 }
 
@@ -93,31 +99,31 @@ describe("summarizeTrace", () => {
     const s = summarizeTrace(rows);
     expect(s.frames).toBe(60);
     expect(s.seconds).toBeCloseTo(59 / 60, 9);
-    expect(s.events).toEqual({ kick: 2, snare: 0, hat: 0 });
-    expect(s.kickGlow.count).toBe(2);
-    expect(s.kickGlow.max).toBeCloseTo(0.8, 9);
-    expect(s.kicksNotShown).toBe(0);
+    expect(s.events).toEqual({ kick: 2, hit: 2, snare: 0, hat: 0 });
+    expect(s.hitGlow.count).toBe(2);
+    expect(s.hitGlow.max).toBeCloseTo(0.8, 9);
+    expect(s.hitsNotShown).toBe(0);
     expect(s.valleyGlow.count).toBe(1);
     expect(s.valleyGlow.max).toBeCloseTo(0.05, 9);
     expect(s.glowToAlpha).toBeCloseTo(1, 6);
     expect(s.idleMaxAlpha).toBe(0);
   });
 
-  it("flags kicks whose glow stayed under what a kick pulse should reach", () => {
+  it("flags hits whose glow stayed under what a low-end pulse should reach", () => {
     const rows = [
-      row(0, { kick: true, glow: KICK_SHOWN_GLOW - 0.1 }),
-      row(1 / 60, { glow: KICK_SHOWN_GLOW - 0.2 }),
+      row(0, { kick: true, glow: HIT_SHOWN_GLOW - 0.1 }),
+      row(1 / 60, { glow: HIT_SHOWN_GLOW - 0.2 }),
       row(2 / 60),
       row(0.5, { kick: true, glow: 0.9 }),
     ];
     const s = summarizeTrace(rows);
-    expect(s.kicksNotShown).toBe(1);
-    expect(s.kickGlow.min).toBeCloseTo(KICK_SHOWN_GLOW - 0.1, 9);
+    expect(s.hitsNotShown).toBe(1);
+    expect(s.hitGlow.min).toBeCloseTo(HIT_SHOWN_GLOW - 0.1, 9);
   });
 
-  it("takes the highest of the kick's frame and the next", () => {
+  it("takes the highest of the hit's frame and the next", () => {
     const rows = [row(0, { kick: true, glow: 0.3 }), row(1 / 60, { glow: 0.9 })];
-    expect(summarizeTrace(rows).kickGlow.max).toBeCloseTo(0.9, 9);
+    expect(summarizeTrace(rows).hitGlow.max).toBeCloseTo(0.9, 9);
   });
 
   it("checks darkness only after silence has lasted long enough to settle", () => {
@@ -153,6 +159,57 @@ describe("summarizeTrace", () => {
     expect(empty.frames).toBe(0);
     expect(empty.seconds).toBe(0);
     expect(empty.glow.max).toBe(0);
+  });
+});
+
+describe("trace window, time steps, colours and layout", () => {
+  const timed = Array.from({ length: 10 }, (_, i) => ({ t: i / 2 })); // 0, 0.5 ... 4.5
+
+  it("selects the rows inside a time range, with either end open", () => {
+    expect(windowRange(timed, null, null)).toEqual([0, 10]);
+    expect(windowRange(timed, 1, 2)).toEqual([2, 5]);
+    expect(windowRange(timed, 1.2, null)).toEqual([3, 10]);
+    expect(windowRange(timed, null, 0.9)).toEqual([0, 2]);
+    // Nothing in range gives an empty range, which the picture answers with the whole file.
+    const [start, end] = windowRange(timed, 100, 200);
+    expect(end).toBeLessThanOrEqual(start);
+    expect(windowRange([], 0, 1)).toEqual([0, 0]);
+  });
+
+  it("picks round time steps with about ten labels", () => {
+    expect(niceStep(10)).toBe(1);
+    expect(niceStep(2)).toBeCloseTo(0.2, 12);
+    expect(niceStep(100)).toBe(10);
+    expect(niceStep(200)).toBe(20);
+    expect(niceStep(45)).toBe(5);
+    expect(niceStep(0)).toBeGreaterThan(0);
+  });
+
+  it("goes from dark to bright over 0 to 1, and clamps what is outside", () => {
+    const sum = (c: number[]): number => c.reduce((a, b) => a + b, 0);
+    const levels = [0, 0.25, 0.5, 0.75, 1].map((v) => sum(heatColor(v)));
+    expect([...levels].sort((a, b) => a - b)).toEqual(levels);
+    expect(heatColor(-1)).toEqual(heatColor(0));
+    expect(heatColor(7)).toEqual(heatColor(1));
+    expect(heatColor(Number.NaN)).toEqual(heatColor(0));
+    for (const channel of heatColor(0.6)) expect(channel).toBeGreaterThanOrEqual(0);
+  });
+
+  it("stacks the trace panels without overlap, all inside the picture", () => {
+    const l = traceLayout();
+    const panels = [l.spectrogram, l.bands, l.glow];
+    for (const p of panels) {
+      expect(p.x).toBe(panels[0]?.x);
+      expect(p.x + p.w).toBeLessThanOrEqual(l.width);
+      expect(p.y + p.h).toBeLessThanOrEqual(l.height);
+    }
+    expect(l.spectrogram.y + l.spectrogram.h).toBeLessThan(l.bands.y);
+    expect(l.bands.y + l.bands.h).toBeLessThan(l.glow.y);
+    // The event rows sit above the spectrogram, in order, and the time labels under the glow.
+    expect(l.eventsY[0]).toBeLessThan(l.eventsY[1]);
+    expect(l.eventsY[2]).toBeLessThan(l.spectrogram.y);
+    expect(l.axisY).toBe(l.glow.y + l.glow.h);
+    expect(l.axisY + 16).toBeLessThan(l.height);
   });
 });
 

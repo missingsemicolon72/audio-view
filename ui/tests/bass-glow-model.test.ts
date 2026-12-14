@@ -77,9 +77,9 @@ describe("BassGlowModel mixing", () => {
   it("is dark for a bass at its usual level and lit only by louder bass", () => {
     expect(model().update(0, values({ bass: 0.5 }))).toBe(0);
     expect(model().update(0, values({ bass: 0.2 }))).toBe(0);
-    // Halfway from the floor (0.5) to the ceiling (1) is half of the body glow (0.5).
-    expect(model().update(0, values({ bass: 0.75 }))).toBeCloseTo(0.25, 12);
-    expect(model().update(0, values({ bass: 1 }))).toBeCloseTo(0.5, 12);
+    // Halfway from the floor (0.5) to the ceiling (1) is half of the body glow (0.2).
+    expect(model().update(0, values({ bass: 0.75 }))).toBeCloseTo(0.1, 12);
+    expect(model().update(0, values({ bass: 1 }))).toBeCloseTo(0.2, 12);
   });
 
   it("shows a kick pulse by itself at its full height", () => {
@@ -87,8 +87,8 @@ describe("BassGlowModel mixing", () => {
   });
 
   it("lifts the glow by the pulse's share of what is left, and never past 1", () => {
-    // Body 0.25, pulse 0.6: 1 - 0.75 * 0.4.
-    expect(model().update(0, values({ bass: 0.75, punch: 0.6 }))).toBeCloseTo(0.7, 12);
+    // Body 0.1, pulse 0.6: 1 - 0.9 * 0.4.
+    expect(model().update(0, values({ bass: 0.75, punch: 0.6 }))).toBeCloseTo(0.64, 12);
     expect(model().update(0, values({ bass: 1, punch: 1 }))).toBe(1);
   });
 
@@ -96,7 +96,7 @@ describe("BassGlowModel mixing", () => {
     const m = model();
     const loud = m.update(0, values({ bass: 1 }));
     const hit = m.update(1, values({ bass: 1, punch: 0.8 }));
-    expect(loud).toBeCloseTo(0.5, 12);
+    expect(loud).toBeCloseTo(0.2, 12);
     expect(hit - loud).toBeGreaterThan(0.3);
   });
 
@@ -164,6 +164,50 @@ describe("BassGlowModel and the safety limiter", () => {
     }
     expect(model.status().held).toBeGreaterThan(0);
     expect(mostFlashes).toBeLessThanOrEqual(3);
+  });
+});
+
+describe("BassGlowModel with the flash limiter off (dev test only)", () => {
+  /** The glow the model draws for a kick every 7 frames (8.6 a second), and what it asked for. */
+  function fastKicks(enforce: boolean) {
+    const semantics = new Semantics();
+    const model = new BassGlowModel(undefined, undefined, enforce);
+    const drawn: number[] = [];
+    const asked: number[] = [];
+    for (let i = 0; i < 6 * 60; i++) {
+      drawn.push(model.update(i / 60, semantics.update(1 / 60, denseBassFrame(i, 7))));
+      asked.push(model.status().drive ?? 0);
+    }
+    return { model, drawn, asked };
+  }
+
+  it("is on by default, and says so in its status", () => {
+    expect(new BassGlowModel().status().limiter).toBe(1);
+    expect(fastKicks(true).model.status().limiter).toBe(1);
+    // With it on the limiter changes the glow at this speed.
+    const on = fastKicks(true);
+    expect(on.drawn.some((g, i) => g !== on.asked[i])).toBe(true);
+  });
+
+  it("draws exactly what was asked for, and still counts what the limiter would have held", () => {
+    const off = fastKicks(false);
+    expect(off.drawn).toEqual(off.asked);
+    expect(off.model.status().limiter).toBe(0);
+    expect(off.model.status().held).toBeGreaterThan(0);
+    // The same input, limited: the same count of held frames, since the limiter's own
+    // bookkeeping does not depend on whether its output is used.
+    expect(off.model.status().held).toBe(fastKicks(true).model.status().held);
+  });
+
+  it("changes nothing at a pace the limiter does not touch", () => {
+    const run = (enforce: boolean): number[] => {
+      const semantics = new Semantics();
+      const model = new BassGlowModel(undefined, undefined, enforce);
+      return Array.from({ length: 4 * 60 }, (_, i) =>
+        model.update(i / 60, semantics.update(1 / 60, denseBassFrame(i, 30))),
+      );
+    };
+    expect(run(false)).toEqual(run(true));
   });
 });
 

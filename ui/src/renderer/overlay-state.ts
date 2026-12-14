@@ -59,6 +59,9 @@ export interface OverlayStartState extends OverlayState {
   pixelProbe: boolean;
   /** Whether the HUD starts shown. */
   hud: boolean;
+  /** Whether the glow goes through the flash limiter (G15). False only for the dev test
+   * `--flash-limiter off`; the HUD then says so. */
+  flashLimiter: boolean;
   /** The visual delay at startup, ms. */
   visualDelayMs: number;
   /** Set while the click track plays (audible calibration mode), otherwise null. */

@@ -46,6 +46,8 @@ export interface TraceRow {
   kick: boolean;
   snare: boolean;
   hatEvent: boolean;
+  /** A low-end pulse (a kick or other hit in the sub and bass bands) started on this frame. */
+  hit: boolean;
   /** Semantics values (§7.1). */
   bass: number;
   punch: number;
@@ -62,10 +64,10 @@ export interface TraceRow {
   alpha: number;
 }
 
-/** A glow at least this strong counts as a kick that showed: the smallest kick pulse
+/** A glow at least this strong counts as a hit that showed: the smallest low-end pulse
  * (`pulseMin`, Semantics). */
-export const KICK_SHOWN_GLOW = SEMANTICS_PARAMS.find((p) => p.key === "pulseMin")?.default ?? 0.6;
-/** Frames before the next kick that count as "just before it" when looking for the valley. */
+export const HIT_SHOWN_GLOW = SEMANTICS_PARAMS.find((p) => p.key === "pulseMin")?.default ?? 0.6;
+/** Frames before the next hit that count as "just before it" when looking for the valley. */
 const VALLEY_FRAMES = 5;
 /** Silent frames in a row after which the picture must be exactly dark: the pulse and the body
  * have faded (about 1.1 s) and the limiter's one-second window has passed. */
@@ -82,12 +84,14 @@ export interface TraceSummary {
   frames: number;
   seconds: number;
   silentFrames: number;
-  events: { kick: number; snare: number; hat: number };
-  /** Highest glow on the frame of each kick and the one after it. */
-  kickGlow: Spread;
-  /** Kicks whose glow stayed under {@link KICK_SHOWN_GLOW}. */
-  kicksNotShown: number;
-  /** Lowest glow in the last frames before the next kick. */
+  /** Events on the frames shown. `hit` counts the low-end pulses that started, which include
+   * the kicks and the other bass hits, minus those inside the dead time of another. */
+  events: { kick: number; hit: number; snare: number; hat: number };
+  /** Highest glow on the frame of each low-end pulse and the one after it. */
+  hitGlow: Spread;
+  /** Pulses whose glow stayed under {@link HIT_SHOWN_GLOW}. */
+  hitsNotShown: number;
+  /** Lowest glow in the last frames before the next pulse. */
   valleyGlow: Spread;
   glow: { mean: number; max: number; fractionAbove90: number };
   /** Silent frames after {@link SILENCE_SETTLE_FRAMES} in a row, and the most alpha any of them
@@ -124,12 +128,12 @@ function spread(values: readonly number[]): Spread {
 export function summarizeTrace(rows: readonly TraceRow[]): TraceSummary {
   const first = rows[0];
   const last = rows[rows.length - 1];
-  const kicks = rows.flatMap((r, i) => (r.kick ? [i] : []));
+  const hits = rows.flatMap((r, i) => (r.hit ? [i] : []));
 
-  const kickPeaks = kicks.map((i) => Math.max(rows[i]?.glow ?? 0, rows[i + 1]?.glow ?? 0));
+  const hitPeaks = hits.map((i) => Math.max(rows[i]?.glow ?? 0, rows[i + 1]?.glow ?? 0));
   const valleys: number[] = [];
-  kicks.forEach((k, j) => {
-    const next = kicks[j + 1];
+  hits.forEach((k, j) => {
+    const next = hits[j + 1];
     if (next === undefined) return;
     const window = rows.slice(Math.max(k + 1, next - VALLEY_FRAMES), next);
     if (window.length > 0) valleys.push(Math.min(...window.map((r) => r.glow)));
@@ -152,12 +156,13 @@ export function summarizeTrace(rows: readonly TraceRow[]): TraceSummary {
     seconds: first === undefined || last === undefined ? 0 : last.t - first.t,
     silentFrames: rows.filter((r) => r.silent).length,
     events: {
-      kick: kicks.length,
+      kick: rows.filter((r) => r.kick).length,
+      hit: hits.length,
       snare: rows.filter((r) => r.snare).length,
       hat: rows.filter((r) => r.hatEvent).length,
     },
-    kickGlow: spread(kickPeaks),
-    kicksNotShown: kickPeaks.filter((g) => g < KICK_SHOWN_GLOW).length,
+    hitGlow: spread(hitPeaks),
+    hitsNotShown: hitPeaks.filter((g) => g < HIT_SHOWN_GLOW).length,
     valleyGlow: spread(valleys),
     glow: {
       mean: glows.length === 0 ? 0 : glows.reduce((a, b) => a + b, 0) / glows.length,
@@ -222,8 +227,104 @@ export function sheetLayout(
 
 /** Caption of one picture on the contact sheet. */
 export function captionOf(row: TraceRow): string {
-  const events = `${row.kick ? "K" : ""}${row.snare ? "S" : ""}${row.hatEvent ? "H" : ""}`;
+  // K a kick, B another low-end hit (a bass note), S a snare, H a hat.
+  const low = row.kick ? "K" : row.hit ? "B" : "";
+  const events = `${low}${row.snare ? "S" : ""}${row.hatEvent ? "H" : ""}`;
   return `${row.t.toFixed(3)} s  glow ${row.glow.toFixed(2)}${events === "" ? "" : `  ${events}`}`;
+}
+
+/**
+ * Index range `[start, end)` of the rows whose time lies in `[fromS, toS]`; null for either
+ * means no limit. Rows are in time order. An empty result means nothing lies in the range.
+ */
+export function windowRange(
+  rows: readonly { t: number }[],
+  fromS: number | null,
+  toS: number | null,
+): [number, number] {
+  let start = 0;
+  while (start < rows.length && fromS !== null && (rows[start]?.t ?? 0) < fromS) start += 1;
+  let end = start;
+  while (end < rows.length && (toS === null || (rows[end]?.t ?? 0) <= toS)) end += 1;
+  return [start, end];
+}
+
+/** A round time step (1, 2, 5, 10, ... seconds) that puts about `target` labels on `spanS`. */
+export function niceStep(spanS: number, target = 10): number {
+  const rough = Math.max(spanS, 1e-9) / Math.max(target, 1);
+  const decade = 10 ** Math.floor(Math.log10(rough));
+  for (const m of [1, 2, 5, 10]) {
+    if (m * decade >= rough) return m * decade;
+  }
+  return 10 * decade;
+}
+
+/** Colour of a 0-1 magnitude on the spectrogram: black, deep blue, magenta, orange, white. */
+const HEAT_STOPS: readonly (readonly [number, number, number])[] = [
+  [8, 8, 16],
+  [40, 30, 120],
+  [190, 40, 150],
+  [255, 150, 50],
+  [255, 250, 220],
+];
+export function heatColor(value: number): [number, number, number] {
+  const v = Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0;
+  const scaled = v * (HEAT_STOPS.length - 1);
+  const low = Math.min(HEAT_STOPS.length - 2, Math.floor(scaled));
+  const t = scaled - low;
+  const a = HEAT_STOPS[low] ?? HEAT_STOPS[0] ?? [0, 0, 0];
+  const b = HEAT_STOPS[low + 1] ?? a;
+  return [0, 1, 2].map((i) => Math.round((a[i] ?? 0) + ((b[i] ?? 0) - (a[i] ?? 0)) * t)) as [
+    number,
+    number,
+    number,
+  ];
+}
+
+/** Where the panels of the trace picture go. All share the time axis (left to left + w). */
+export interface TraceLayout {
+  width: number;
+  height: number;
+  /** Rows of event ticks (kick, other bass hit, snare, hat), top to bottom, as the y of their
+   * centres. */
+  eventsY: [number, number, number, number];
+  spectrogram: Box;
+  bands: Box;
+  glow: Box;
+  /** Top of the time labels. */
+  axisY: number;
+  legendY: number;
+}
+
+const LAYOUT = {
+  left: 56,
+  right: 16,
+  legend: 12,
+  events: 8,
+  spectrogram: 180,
+  bands: 110,
+  glow: 190,
+  gap: 14,
+  axis: 30,
+};
+
+export function traceLayout(width = 1600): TraceLayout {
+  const L = LAYOUT;
+  const w = width - L.left - L.right;
+  const eventsTop = L.legend + 12;
+  const spectrogramY = eventsTop + 4 * L.events + 6;
+  const bandsY = spectrogramY + L.spectrogram + L.gap;
+  const glowY = bandsY + L.bands + L.gap;
+  return {
+    width,
+    height: glowY + L.glow + L.axis,
+    eventsY: [eventsTop + 4, eventsTop + 12, eventsTop + 20, eventsTop + 28],
+    spectrogram: { x: L.left, y: spectrogramY, w, h: L.spectrogram },
+    bands: { x: L.left, y: bandsY, w, h: L.bands },
+    glow: { x: L.left, y: glowY, w, h: L.glow },
+    axisY: glowY + L.glow,
+    legendY: L.legend,
+  };
 }
 
 /** The plot area of the trace picture and the time span it covers. */

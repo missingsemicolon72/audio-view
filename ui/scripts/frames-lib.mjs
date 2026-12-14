@@ -12,8 +12,10 @@ Steps the real renderer page through the frames of a 'viz-cli analyze' file in M
   --features <file>        features JSON from 'viz-cli analyze' (required)
   --out <dir>              output folder (default out/frames)
   --every <n>              take a picture of every n-th frame (default 30, about 2 a second)
-  --from <seconds>         first picture at or after this time (default: the start)
-  --to <seconds>           last picture at or before this time (default: the end)
+  --from <seconds>         first picture at or after this time (default: the start); also
+                           where trace.png starts
+  --to <seconds>           last picture at or before this time (default: the end); also where
+                           trace.png ends (the summary always covers the whole file)
   --max <n>                most pictures allowed (default 60)
   --size <width>x<height>  page size in pixels (default 960x540)
   --hud on|off             show the debug HUD in the full-size pictures (default on)
@@ -22,7 +24,8 @@ Steps the real renderer page through the frames of a 'viz-cli analyze' file in M
   --help                   show this text
 
 Writes to the output folder: frame-<index>-t<seconds>.png (the page), sheet.png (all pictures
-on one sheet), trace.png (bass, punch and glow over the whole file), trace.json (one row per
+on one sheet), trace.png (spectrogram, band levels, bass, punch and glow, drum events marked,
+over the chosen span), trace.json (one row per
 frame) and summary.json. Relative paths are relative to where you ran npm.`;
 
 export const DEFAULTS = {
@@ -194,23 +197,23 @@ export function summaryLines(s, { shownGlow = 0.6 } = {}) {
   const verdict = (ok) => (ok ? "OK   " : "CHECK");
   const lines = [
     `${s.frames} frames over ${fixed(s.seconds, 1)} s, ${s.silentFrames} of them silent`,
-    `events on the frames: ${s.events.kick} kicks, ${s.events.snare} snares, ${s.events.hat} hats`,
+    `events on the frames: ${s.events.kick} kicks, ${s.events.snare} snares, ${s.events.hat} hats; ${s.events.hit} low-end pulses started (kicks and other bass hits)`,
   ];
-  if (s.kickGlow.count > 0) {
+  if (s.hitGlow.count > 0) {
     lines.push(
-      `${verdict(s.kicksNotShown === 0)} kicks that lit the glow (at least ${shownGlow}): ` +
-        `${s.kickGlow.count - s.kicksNotShown} of ${s.kickGlow.count}; ` +
-        `peak glow min ${fixed(s.kickGlow.min)}, median ${fixed(s.kickGlow.median)}, max ${fixed(s.kickGlow.max)}`,
+      `${verdict(s.hitsNotShown === 0)} low-end pulses that lit the glow (at least ${shownGlow}): ` +
+        `${s.hitGlow.count - s.hitsNotShown} of ${s.hitGlow.count}; ` +
+        `peak glow min ${fixed(s.hitGlow.min)}, median ${fixed(s.hitGlow.median)}, max ${fixed(s.hitGlow.max)}`,
     );
   }
-  if (s.kicksNotShown > 0 && s.limiter.heldFrames > 0) {
+  if (s.hitsNotShown > 0 && s.limiter.heldFrames > 0) {
     lines.push(
-      `      the safety limiter held back ${s.limiter.heldFrames} frames, which keeps kicks from showing when they come faster than 3 flashes a second`,
+      `      the safety limiter held back ${s.limiter.heldFrames} frames, which keeps pulses from showing when they come faster than 3 flashes a second`,
     );
   }
   if (s.valleyGlow.count > 0) {
     lines.push(
-      `      glow just before the next kick: median ${fixed(s.valleyGlow.median)}, highest ${fixed(s.valleyGlow.max)}`,
+      `      glow just before the next pulse: median ${fixed(s.valleyGlow.median)}, highest ${fixed(s.valleyGlow.max)}`,
     );
   }
   lines.push(

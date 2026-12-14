@@ -60,11 +60,15 @@ const pageParams = new URLSearchParams(window.location.search);
  * the HUD. */
 const harnessMode = !inTauri && pageParams.has("harness");
 const TITLE = `${APP_NAME} overlay (M2 dev)`;
+/** First HUD line while the dev test `--flash-limiter off` is running (CLAUDE.md §8.3: never
+ * silent). Without the limiter the glow can flash more than 3 times a second; `held` below then
+ * counts the frames the limiter would have held back. */
+const FLASH_LIMITER_OFF_LINE = "FLASH LIMITER OFF (dev test): held = would have held";
 
-function createVisual(mode: RenderMode): Visual {
+function createVisual(mode: RenderMode, enforceFlashLimit: boolean): Visual {
   switch (mode) {
     case "bass":
-      return createBassGlow();
+      return createBassGlow(enforceFlashLimit);
     case "pattern":
       return createTestPattern();
     case "blank":
@@ -128,6 +132,8 @@ async function start(): Promise<void> {
   let snapshotPlan: SnapshotPlan | null = null;
   let ipcConfig: IpcTestConfig | null = null;
   let calibration: CalibrationInfo | null = null;
+  // G15: the flash limiter is on unless the dev test `--flash-limiter off` was given.
+  let flashLimiter = true;
   if (inTauri) {
     const initial = await invoke<OverlayStartState>("get_overlay_state");
     clickThrough = initial.clickThrough;
@@ -140,6 +146,7 @@ async function start(): Promise<void> {
     ipcConfig = initial.ipcTest;
     calibration = initial.calibration;
     hud.setVisible(initial.hud);
+    flashLimiter = initial.flashLimiter !== false;
     setVisualDelay(initial.visualDelayMs);
     await listen<OverlayState>(OVERLAY_STATE_EVENT, (event) => {
       clickThrough = event.payload.clickThrough;
@@ -155,7 +162,7 @@ async function start(): Promise<void> {
     if (harnessMode && pageParams.get("hud") === "off") hud.setVisible(false);
   }
 
-  const visual = createVisual(mode);
+  const visual = createVisual(mode, flashLimiter);
   let context: ReturnType<typeof createGlContext>;
   try {
     context = createGlContext(canvas);
@@ -210,6 +217,7 @@ async function start(): Promise<void> {
       gl: glInfo,
       render: { mode, scale },
       source: sourceKind,
+      flashLimiter,
       visual: { name: visual.name, status: visual.status() },
       hud: {
         visible: hud.isVisible(),
@@ -277,6 +285,7 @@ async function start(): Promise<void> {
           };
     const lines = [
       TITLE,
+      ...(flashLimiter ? [] : [FLASH_LIMITER_OFF_LINE]),
       `click-through ${state} | exits in ${remaining}`,
       HOTKEY_HELP,
       slowLines.stats,
@@ -358,6 +367,7 @@ async function start(): Promise<void> {
       draw: frame,
       shown: () => lastShown,
       semantics: () => semantics.values(),
+      punchStarted: () => semantics.punchStarted(),
       visualStatus: () => visual.status(),
       setSource: (newSource, label) => {
         source = newSource;

@@ -127,6 +127,7 @@ fn get_overlay_state(shared: tauri::State<'_, Arc<Shared>>, args: tauri::State<'
         "source": args.source.as_str(),
         "pixelProbe": args.pixel_probe,
         "hud": shared.hud_visible.load(Ordering::SeqCst),
+        "flashLimiter": args.flash_limiter,
         "visualDelayMs": shared.visual_delay_ms.load(Ordering::SeqCst),
         "calibration": calibration_json(&shared),
         "snapshots": args.snapshot_dir.is_some(),
@@ -342,6 +343,7 @@ fn write_report(args: &Args, shared: &Shared) {
             "source": args.source.as_str(),
             "pixel_probe": args.pixel_probe,
             "hud_at_start": args.hud,
+            "flash_limiter": args.flash_limiter,
             "snapshot_dir": args.snapshot_dir,
             "control": args.control,
             "visual_delay_ms": args.visual_delay_ms,
@@ -507,6 +509,13 @@ pub fn run(args: Args) -> Result<(), Box<dyn Error>> {
                 args.auto_exit.as_secs(),
                 if args.click_through { "ON" } else { "OFF" },
             );
+            if !args.flash_limiter {
+                // Not silent (CLAUDE.md §8.3): the console and the HUD both say it.
+                eprintln!(
+                    "WARNING: the flash limiter is OFF (--flash-limiter off, dev test): the glow \
+                     can flash more than 3 times a second. Quit with Ctrl+Alt+Shift+Q."
+                );
+            }
 
             // G17: the app always ends by itself.
             let exit_handle = handle.clone();

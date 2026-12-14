@@ -16,7 +16,15 @@ import { defaults, type ParamSpec } from "./visual";
 export const SEMANTICS_PARAMS = [
   { key: "bassAttackMs", label: "Bass attack", unit: "ms", min: 0, max: 200, default: 15 },
   { key: "bassReleaseMs", label: "Bass release", unit: "ms", min: 10, max: 2000, default: 180 },
-  { key: "punchReleaseMs", label: "Kick pulse fade", unit: "ms", min: 20, max: 1000, default: 150 },
+  { key: "punchReleaseMs", label: "Bass pulse fade", unit: "ms", min: 20, max: 1000, default: 150 },
+  {
+    key: "punchRefractoryMs",
+    label: "Bass pulse dead time",
+    unit: "ms (a hit this soon after the last one is the same hit)",
+    min: 0,
+    max: 500,
+    default: 100,
+  },
   {
     key: "snareReleaseMs",
     label: "Snare pulse fade",
@@ -47,7 +55,8 @@ export interface SemanticValues {
    * border (40-100 Hz).
    */
   readonly bass: number;
-  /** Kick pulse: jumps to 0.6-1 on a kick (height by its strength), then fades. */
+  /** Low-end pulse: jumps to 0.6-1 on a kick or other hit in the sub and bass bands (height by
+   * its strength, see {@link lowEndHit}), then fades. */
   readonly punch: number;
   /** Snare pulse, same shape. */
   readonly snareHit: number;
@@ -59,6 +68,8 @@ export interface SemanticValues {
  * `viz-dsp` `onset.rs`. A kick lives in sub and bass, a snare shows in the mid band, a hat in
  * the treble. */
 const KICK_BANDS = [0, 1] as const;
+/** The first band above the bass: an onset here or higher means the hit is not low-end only. */
+const FIRST_HIGHER_BAND = 2;
 const SNARE_BAND = 3;
 const HAT_BAND = 5;
 
@@ -75,6 +86,24 @@ function pulseHeight(strength: number, min: number): number {
   return min + (1 - min) * Math.min(1, Math.max(0, strength));
 }
 
+/**
+ * Strength (0-1) of a low-end hit on this frame, 0 if there is none: an onset in the sub or bass
+ * band that is either a kick or stands alone, with no onset in any higher band. That takes in
+ * kick drums, and also bass notes and 808s, which the kick rule (it wants a steep spectral tilt)
+ * rejects in a dense mix: on "Laung Gawacha" it called 191 kicks while 451 more bass-only
+ * onsets, as strong as the kicks, went unseen (docs/tuning-log.md). It leaves out claps and
+ * snares whose body splashes into the bass band.
+ */
+export function lowEndHit(frame: FeatureFrame): number {
+  const strength = Math.max(
+    frame.bandOnset[KICK_BANDS[0]] ?? 0,
+    frame.bandOnset[KICK_BANDS[1]] ?? 0,
+  );
+  if (strength <= 0) return 0;
+  if (frame.onset.kick) return strength;
+  return frame.bandOnset.some((s, band) => band >= FIRST_HIGHER_BAND && s > 0) ? 0 : strength;
+}
+
 export class Semantics {
   private bass = 0;
   private punch = 0;
@@ -82,6 +111,9 @@ export class Semantics {
   private hat = 0;
   /** `seq` of the frame whose events were last used: a frame shown again is not a new hit. */
   private lastSeq: number | null = null;
+  /** Seconds since the last low-end pulse started. */
+  private sincePunchS = Number.POSITIVE_INFINITY;
+  private started = false;
 
   constructor(readonly params: SemanticsParams = defaults(SEMANTICS_PARAMS)) {}
 
@@ -102,11 +134,17 @@ export class Semantics {
     this.punch = follow(this.punch, 0, dt, 0, ms(p.punchReleaseMs));
     this.snareHit = follow(this.snareHit, 0, dt, 0, ms(p.snareReleaseMs));
     this.hat = follow(this.hat, 0, dt, 0, ms(p.hatReleaseMs));
+    this.sincePunchS += dt;
+    this.started = false;
     if (frame !== null && frame.seq !== this.lastSeq) {
       const strength = (band: number): number => frame.bandOnset[band] ?? 0;
-      if (frame.onset.kick) {
-        const kick = Math.max(strength(KICK_BANDS[0]), strength(KICK_BANDS[1]));
-        this.punch = Math.max(this.punch, pulseHeight(kick, p.pulseMin));
+      // A kick's pitch falls from the bass band into the sub band, so one hit can show as two
+      // band onsets about 55 ms apart: within the dead time it is the same hit.
+      const low = lowEndHit(frame);
+      if (low > 0 && this.sincePunchS >= ms(p.punchRefractoryMs)) {
+        this.punch = Math.max(this.punch, pulseHeight(low, p.pulseMin));
+        this.sincePunchS = 0;
+        this.started = true;
       }
       if (frame.onset.snare) {
         this.snareHit = Math.max(this.snareHit, pulseHeight(strength(SNARE_BAND), p.pulseMin));
@@ -120,6 +158,11 @@ export class Semantics {
     this.snareHit = snap(this.snareHit);
     this.hat = snap(this.hat);
     return this.values();
+  }
+
+  /** Whether a low-end pulse started on the last `update` (for the harness and tests). */
+  punchStarted(): boolean {
+    return this.started;
   }
 
   /** The values as of the last `update`. */

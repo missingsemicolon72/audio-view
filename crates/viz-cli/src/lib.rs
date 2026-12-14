@@ -6,6 +6,7 @@
 //! network (G5).
 
 pub mod analyze;
+pub mod decode;
 pub mod golden;
 pub mod presets;
 pub mod wav;

@@ -10,8 +10,8 @@ const COLOR_LOW: readonly [number, number, number] = [0.35, 0.15, 1.0];
 const COLOR_HIGH: readonly [number, number, number] = [1.0, 0.3, 0.65];
 
 /** The bass-reactive visual (§7.1, visual 1): kick pulses over a swell with the bass. */
-export function createBassGlow(): Visual {
-  const model = new BassGlowModel();
+export function createBassGlow(enforceFlashLimit = true): Visual {
+  const model = new BassGlowModel(undefined, undefined, enforceFlashLimit);
   let program: WebGLProgram | null = null;
   let uniforms: Record<string, WebGLUniformLocation | null> = {};
   let width = 1;

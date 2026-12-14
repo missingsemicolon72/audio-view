@@ -13,6 +13,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use serde::Serialize;
 use viz_cli::analyze::{self, Source};
+use viz_cli::decode;
 use viz_cli::golden;
 use viz_cli::presets::{Options, Preset};
 use viz_cli::wav;
@@ -52,7 +53,8 @@ enum Command {
     },
     /// Analyse a WAV file the way the app does and write the feature frames as JSON
     Analyze {
-        /// The WAV file (16, 24 or 32-bit integer, or 32-bit float; channels are averaged)
+        /// An audio file: wav, mp3, m4a (AAC), flac or ogg. Channels are averaged to mono and
+        /// the file's own sample rate is kept.
         file: PathBuf,
         /// Where to write the JSON
         #[arg(long)]
@@ -116,8 +118,15 @@ fn synth(preset: Preset, out: &Path, options: &Options, truth: Option<&Path>) ->
 }
 
 fn analyze(file: &Path, out: &Path) -> Result<()> {
-    let audio =
-        wav::read_mono(file).with_context(|| format!("could not read {}", file.display()))?;
+    let decoded =
+        decode::read_mono(file).with_context(|| format!("could not read {}", file.display()))?;
+    if decoded.skipped_packets > 0 {
+        eprintln!(
+            "warning: {} packets could not be decoded and were skipped",
+            decoded.skipped_packets
+        );
+    }
+    let audio = decoded.audio;
     let frames = analyze::analyze(&audio.samples, audio.sample_rate_hz)
         .context("this file cannot be analysed")?;
     if frames.is_empty() {

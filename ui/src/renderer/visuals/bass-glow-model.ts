@@ -29,7 +29,7 @@ export const BASS_GLOW_PARAMS = [
     unit: "glow 0-1 at full body",
     min: 0,
     max: 1,
-    default: 0.5,
+    default: 0.2,
   },
   { key: "maxAlpha", label: "Opacity", unit: "0-1", min: 0, max: 1, default: 0.7 },
   {
@@ -67,9 +67,15 @@ export class BassGlowModel {
   private drive = 0;
   private glow = 0;
 
+  /**
+   * @param enforceLimit whether the glow drawn is the limiter's output (G15). Always true,
+   * except for the dev test `--flash-limiter off`, which the HUD announces. With it off the
+   * limiter still runs, so `held` counts the frames it would have held back.
+   */
   constructor(
     readonly params: BassGlowParams = defaults(BASS_GLOW_PARAMS),
     private readonly limiter: SafetyLimiter = new SafetyLimiter(),
+    private readonly enforceLimit: boolean = true,
   ) {}
 
   /** Returns the glow to draw, 0 to 1, for the semantics at page time `timeS`. */
@@ -79,8 +85,9 @@ export class BassGlowModel {
     const swell = Math.min(1, Math.max(0, (semantics.bass - p.bodyFloor) / range));
     this.body = swell * p.bodyWeight;
     this.drive = 1 - (1 - this.body) * (1 - semantics.punch);
-    // Large-area brightness always goes through the limiter (G15).
-    this.glow = this.limiter.limit(timeS, this.drive);
+    // Large-area brightness goes through the limiter (G15).
+    const limited = this.limiter.limit(timeS, this.drive);
+    this.glow = this.enforceLimit ? limited : this.drive;
     return this.glow;
   }
 
@@ -88,7 +95,8 @@ export class BassGlowModel {
     return this.glow;
   }
 
-  /** `drive` is the glow asked for, `glow` the glow after the safety limiter. */
+  /** `drive` is the glow asked for, `glow` the glow drawn (after the safety limiter, unless
+   * `limiter` is 0, the dev test with it off, where `held` is what it would have held). */
   status(): Readonly<Record<string, number>> {
     return {
       body: this.body,
@@ -96,6 +104,7 @@ export class BassGlowModel {
       glow: this.glow,
       flashes: this.limiter.flashesInWindow(),
       held: this.limiter.heldFrames(),
+      limiter: this.enforceLimit ? 1 : 0,
     };
   }
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { JitterBuffer } from "../src/renderer/feature-source";
-import { Semantics, SEMANTICS_PARAMS } from "../src/renderer/semantics";
+import { lowEndHit, Semantics, SEMANTICS_PARAMS } from "../src/renderer/semantics";
 import type { FeatureFrame } from "../src/shared/FeatureFrame";
 import { makeFrame } from "./frame-fixture";
 
@@ -127,9 +127,12 @@ describe("Semantics: drum pulses", () => {
     const at = (strength: number): number =>
       new Semantics().update(1 / FPS, kick(0, strength)).punch;
     expect(at(1)).toBe(1);
-    expect(at(0)).toBeCloseTo(pulseMin, 12);
+    // The weakest detected hit (a strength of nearly 0) still shows at the smallest pulse.
+    expect(at(0.001)).toBeCloseTo(pulseMin, 2);
     expect(at(0.5)).toBeCloseTo(pulseMin + (1 - pulseMin) * 0.5, 12);
     expect(at(2)).toBe(1);
+    // No onset in the bass bands, no hit.
+    expect(at(0)).toBe(0);
   });
 
   it("fades with its time constant", () => {
@@ -171,13 +174,11 @@ describe("Semantics: drum pulses", () => {
 
   it("takes each drum's strength from its own band", () => {
     const { pulseMin } = new Semantics().params;
-    // The kick flag with a strong onset only in the treble: nothing in the bass bands says how
-    // hard it was, so the pulse is the smallest.
-    const s = new Semantics();
-    expect(s.update(0, frame(0, { kick: true, bandOnset: [0, 0, 0, 0, 0, 1] })).punch).toBeCloseTo(
-      pulseMin,
-      12,
-    );
+    // A kick flag with a strong onset only in the treble (the analyzer never makes one): nothing
+    // in the bass bands, so there is no low-end hit and no pulse.
+    expect(
+      new Semantics().update(0, frame(0, { kick: true, bandOnset: [0, 0, 0, 0, 0, 1] })).punch,
+    ).toBe(0);
     const snare = new Semantics().update(
       0,
       frame(0, { snare: true, bandOnset: [1, 1, 0, 0.5, 1, 1] }),
@@ -197,6 +198,65 @@ describe("Semantics: drum pulses", () => {
     s.update(0, frame(0, { kick: true, hat: true, bandOnset: [1, 1, 0, 0, 0, 1] }));
     const v = run(s, FPS, 0.2);
     expect(v.hat).toBeLessThan(v.punch);
+  });
+});
+
+describe("low-end hits", () => {
+  const onset = (bandOnset: number[], flags: { kick?: boolean } = {}): FeatureFrame =>
+    frame(0, { bandOnset, kick: flags.kick ?? false });
+
+  it("counts a kick, and a bass onset that stands alone, but not one with higher bands", () => {
+    expect(lowEndHit(onset([0.3, 0.8, 0, 0, 0, 0], { kick: true }))).toBe(0.8);
+    // A bass note or 808: an onset in the bass band that the kick rule did not take.
+    expect(lowEndHit(onset([0, 0.6, 0, 0, 0, 0]))).toBe(0.6);
+    expect(lowEndHit(onset([0.7, 0.2, 0, 0, 0, 0]))).toBe(0.7);
+    // A clap or snare splashing into the bass band: something above fired too.
+    expect(lowEndHit(onset([0, 0.9, 0, 0.5, 0, 0]))).toBe(0);
+    expect(lowEndHit(onset([0.9, 0.9, 0, 0, 0, 0.4]))).toBe(0);
+    // The analyzer's own word wins: a kick with a snare on top is still a kick.
+    expect(lowEndHit(onset([0.6, 0.6, 0, 0.5, 0.5, 0], { kick: true }))).toBe(0.6);
+    expect(lowEndHit(onset([0, 0, 0.9, 0.9, 0, 0]))).toBe(0);
+    expect(lowEndHit(onset([0, 0, 0, 0, 0, 0]))).toBe(0);
+  });
+
+  it("pulses on a bass note the kick rule did not take", () => {
+    const s = new Semantics();
+    const v = s.update(1 / FPS, frame(0, { bandOnset: [0, 0.5, 0, 0, 0, 0] }));
+    expect(v.punch).toBeCloseTo(s.params.pulseMin + (1 - s.params.pulseMin) * 0.5, 12);
+    expect(s.punchStarted()).toBe(true);
+    // The same note with a clap on top does not.
+    const clap = new Semantics();
+    expect(clap.update(1 / FPS, frame(0, { bandOnset: [0, 0.5, 0, 0.6, 0.6, 0] })).punch).toBe(0);
+    expect(clap.punchStarted()).toBe(false);
+  });
+
+  it("takes the two band onsets of one kick, 55 ms apart, as one hit", () => {
+    const s = new Semantics();
+    const first = s.update(0, frame(0, { bandOnset: [0, 0.6, 0, 0, 0, 0] }));
+    expect(s.punchStarted()).toBe(true);
+    // Three frames (50 ms) later the sub band fires as the kick's pitch falls: same hit.
+    s.update(1 / FPS, frame(1));
+    s.update(1 / FPS, frame(2));
+    const second = s.update(1 / FPS, frame(3, { bandOnset: [0.9, 0, 0, 0, 0, 0] }));
+    expect(s.punchStarted()).toBe(false);
+    expect(second.punch).toBeLessThan(first.punch);
+    // More than 100 ms after the first, a new onset is a new hit (seven frames is 117 ms; six
+    // would be exactly 100 ms, which rounding can put on either side).
+    s.update(1 / FPS, frame(4));
+    s.update(1 / FPS, frame(5));
+    s.update(1 / FPS, frame(6));
+    const third = s.update(1 / FPS, frame(7, { bandOnset: [0.9, 0, 0, 0, 0, 0] }));
+    expect(s.punchStarted()).toBe(true);
+    expect(third.punch).toBeGreaterThan(0.9);
+  });
+
+  it("reports a pulse as started once, not every time its frame is shown", () => {
+    const s = new Semantics();
+    const hit = frame(5, { bandOnset: [0, 0.6, 0, 0, 0, 0] });
+    s.update(1 / 144, hit);
+    expect(s.punchStarted()).toBe(true);
+    s.update(1 / 144, hit);
+    expect(s.punchStarted()).toBe(false);
   });
 });
 

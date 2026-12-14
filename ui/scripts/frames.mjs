@@ -173,7 +173,11 @@ async function run(options, closers) {
     }
   }
 
-  const result = await page.evaluate(() => window.__audioviewHarness.finish());
+  // The trace picture shows the same span as the frame pictures (--from, --to).
+  const result = await page.evaluate((range) => window.__audioviewHarness.finish(range), {
+    fromS: options.from,
+    toS: options.to,
+  });
   await writeFile(join(outDir, OUTPUT_NAMES.trace), decodePngDataUrl(result.tracePng));
   written.push(OUTPUT_NAMES.trace);
   if (result.sheetPng !== null) {
