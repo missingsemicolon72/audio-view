@@ -7,7 +7,7 @@
       "PowerShell(git commit *)", "PowerShell(git * commit *)", "PowerShell(git push *)", "PowerShell(git * push *)",
       "PowerShell(git tag *)", "PowerShell(git reset --hard *)", "PowerShell(git rebase *)", "PowerShell(git filter-branch *)",
       "PowerShell(Set-AudioDevice *)", "PowerShell(nircmd *)", "PowerShell(svcl *)", "PowerShell(SoundVolumeView *)",
-      "Read(./.env)", "Read(./.env.*)", "Read(./local-corpus/**)"
+      "Read(./.env)", "Read(./.env.*)"
     ],
     "ask": [
       "Bash(git clean *)", "Bash(git checkout -- *)", "Bash(git restore *)", "Bash(git stash drop *)", "Bash(git stash clear *)", "Bash(git branch -D *)",
